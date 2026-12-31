@@ -57,6 +57,15 @@ impl Written {
     }
 }
 
+/// The rows of a statement as its driver reads them.
+#[derive(Debug)]
+pub enum Arriving {
+    /// As values.
+    Values(Bunches),
+    /// Written as JSON of a form, straight from what the database sends.
+    Written(Bunches<Written>, Form),
+}
+
 impl Counted for Written {
     fn count(&self) -> usize {
         self.ends.len()
@@ -223,10 +232,10 @@ pub struct Bunch {
 }
 
 impl Bunch {
-    /// An empty bunch.
+    /// An empty bunch. (Most requests ask for a page of a few rows : room for more is made when there are more.)
     #[must_use]
     pub fn new() -> Self {
-        Self { rows: Vec::with_capacity(BUNCH) }
+        Self { rows: Vec::with_capacity(16) }
     }
 
     /// Adds a row. `true` once the bunch is complete.

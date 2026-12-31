@@ -156,7 +156,7 @@ async fn an_answer_goes_with_the_tables_the_code_of_its_hooks_read() {
                         in_sandbox,
                     )
                 };
-                assert_eq!(crate::lean::known(&hook).is_lean(), !in_sandbox, "{what} : {hook}");
+                assert_eq!(crate::lean::known(&hook.as_str().into()).is_lean(), !in_sandbox, "{what} : {hook}");
                 let hooks = [hook];
                 let (before_it, after_it): (&[String], &[String]) = if after { (&[], &hooks) } else { (&hooks, &[]) };
                 shop.hook_orders(before_it, after_it).await;

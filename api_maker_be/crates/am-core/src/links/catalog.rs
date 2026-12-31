@@ -55,7 +55,7 @@ impl Asked<'_> {
             return Err(Thrown::exception(format!("A database of kind '{}' is not asked in SQL.", engine.name())));
         };
         let values = values.iter().map(|value| Bson::String((*value).to_owned())).collect();
-        let rows = driver.rows(self.app, self.am, &Built { sql: sql.into(), values }).await?;
+        let rows = driver.rows(self.app, self.am, &Built { sql: sql.into(), values, ..Built::default() }).await?;
         Ok(rows
             .into_iter()
             .filter_map(|row| if let Bson::Document(row) = row { Some(Row(row)) } else { None })

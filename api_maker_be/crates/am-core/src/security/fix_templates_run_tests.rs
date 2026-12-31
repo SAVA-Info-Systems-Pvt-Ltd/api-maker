@@ -156,7 +156,7 @@ async fn ran_with(
         admin_path: "test".to_owned(),
         codes: vec![Code {
             api_category: "INSTANCE_APIS".to_owned(),
-            code: code.to_owned(),
+            code: code.into(),
             kind: Some("pre_hook".to_owned()),
             name: Some("Row scope - orders".to_owned()),
             ..Code::default()
@@ -1064,7 +1064,7 @@ impl Shop {
             admin_path: self.api_path.clone(),
             codes: vec![Code {
                 api_category: "INSTANCES".to_owned(),
-                code: code.to_owned(),
+                code: code.into(),
                 kind: Some("pre_hook".to_owned()),
                 name: Some("Row scope - order_items".to_owned()),
                 ..Code::default()

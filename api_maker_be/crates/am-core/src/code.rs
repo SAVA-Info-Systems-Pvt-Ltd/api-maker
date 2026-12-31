@@ -1054,9 +1054,9 @@ impl am_sandbox::Starting for Initializers {
                 let code = CodeToRun {
                     code: Code {
                         api_category: "PROCESS_INITIALIZER".to_owned(),
-                        code: initializer.get_str("processInitializerCodeJS").unwrap_or_default().to_owned(),
+                        code: initializer.get_str("processInitializerCodeJS").unwrap_or_default().into(),
                         hash: None,
-                        source_map: initializer.get_str("processInitializerCodeMap").ok().map(str::to_owned),
+                        source_map: initializer.get_str("processInitializerCodeMap").ok().map(Into::into),
                         kind: None,
                         name: initializer.get_str("name").ok().map(str::to_owned),
                         source_file: None,
@@ -1628,7 +1628,7 @@ mod tests {
         let (app, _root) = crate::testing::app_with(&[("am__port", "47993")]).await;
         let user = doc! { "apiPath": "timeouts" };
         let native = |text: &str| CodeToRun {
-            code: Code { api_category: "CUSTOM_APIS".to_owned(), code: text.to_owned(), ..Code::default() },
+            code: Code { api_category: "CUSTOM_APIS".to_owned(), code: text.into(), ..Code::default() },
             native: Bson::Boolean(true),
             ..CodeToRun::default()
         };
@@ -1738,7 +1738,7 @@ mod tests {
         let code = CodeToRun {
             code: Code {
                 api_category: "CUSTOM_APIS".to_owned(),
-                code: "module.exports = async () => 'ran';".to_owned(),
+                code: "module.exports = async () => 'ran';".into(),
                 ..Code::default()
             },
             native: Bson::Boolean(true),
@@ -1809,9 +1809,9 @@ mod tests {
             .await
             .expect("the schema");
         let text = "\"use strict\";\nasync function main(g) { return await g.sys.db.getAll({ instance: 'shop', database: 'shop', collection: 'orders' }); }\nmodule.exports = main;";
-        assert!(crate::lean::known(text).is_lean(), "the code runs in the server");
+        assert!(crate::lean::known(&text.into()).is_lean(), "the code runs in the server");
         let code = CodeToRun {
-            code: Code { api_category: "CUSTOM_APIS".to_owned(), code: text.to_owned(), ..Code::default() },
+            code: Code { api_category: "CUSTOM_APIS".to_owned(), code: text.into(), ..Code::default() },
             native: Bson::Boolean(false),
             ..CodeToRun::default()
         };
@@ -1962,7 +1962,7 @@ mod tests {
         let job = |code: &str| Job {
             admin: user_id.to_hex(),
             admin_path: "initializers".to_owned(),
-            codes: vec![Code { api_category: "CUSTOM_API".to_owned(), code: code.to_owned(), ..Code::default() }],
+            codes: vec![Code { api_category: "CUSTOM_API".to_owned(), code: code.into(), ..Code::default() }],
             req: doc! { "body": {}, "params": {}, "query": {} },
             res: doc! { "errors": [] },
             ..Job::default()

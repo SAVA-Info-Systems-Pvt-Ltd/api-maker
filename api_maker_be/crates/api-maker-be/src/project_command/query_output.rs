@@ -115,16 +115,18 @@ fn done(sql: &str, affected: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use am_core::engine::postgres::Column;
+    use std::sync::Arc;
+
+    use am_core::engine::postgres::{Column, Columns};
 
     use super::*;
 
     fn rows(columns: &[(&str, u32)], rows: &[&[Option<&str>]]) -> Rows {
-        Rows {
-            columns: columns.iter().map(|(name, oid)| Column { name: (*name).to_owned(), type_oid: *oid }).collect(),
-            rows: rows.iter().map(|row| row.iter().map(|value| value.map(str::to_owned)).collect()).collect(),
-            ..Rows::default()
-        }
+        let columns = columns.iter().map(|(name, oid)| Column { name: (*name).to_owned(), type_oid: *oid });
+        let mut found = Rows::default();
+        found.columns = Arc::new(columns.collect::<Columns>());
+        found.rows = rows.iter().map(|row| row.iter().map(|value| value.map(str::to_owned)).collect()).collect();
+        found
     }
 
     #[test]
@@ -178,7 +180,9 @@ mod tests {
             ("alter default privileges in schema public grant select on tables to anon", "ALTER DEFAULT PRIVILEGES"),
             ("vacuum a", "VACUUM"),
         ] {
-            assert_eq!(written(Rows { affected: 2, ..Rows::default() }, sql, "json").unwrap(), format!("{said}\n"));
+            let mut done = Rows::default();
+            done.affected = 2;
+            assert_eq!(written(done, sql, "json").unwrap(), format!("{said}\n"));
         }
     }
 }

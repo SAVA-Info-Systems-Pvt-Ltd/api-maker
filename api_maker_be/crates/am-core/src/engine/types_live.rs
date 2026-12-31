@@ -154,16 +154,42 @@ async fn read_all(app: &App, am: &AmData, find: Document) -> Vec<Document> {
     let of_code = am_sandbox::value::read(tagged);
     assert_eq!(am_value::json::to_string(&of_code), expected, "the rows as code gets them");
 
-    let mut bunches = crate::instance::sql::stream_rows(app, am, &mut query(), None, false).await.expect("a stream");
+    // As they arrive : as values, and as the JSON an answer or code gets, which a driver can write itself.
     let mut streamed = Vec::new();
-    loop {
-        let bunch = bunches.next().await.expect("a bunch");
-        if bunch.is_empty() {
-            break;
+    for form in [None, Some(am_value::json::raw::Form::Json), Some(am_value::json::raw::Form::Tagged)] {
+        let made = crate::instance::sql::stream_rows(app, am, &mut query(), None, false, form).await;
+        let mut found = Vec::new();
+        match made.expect("a stream") {
+            crate::rows::Arriving::Values(mut bunches) => loop {
+                let bunch = bunches.next().await.expect("a bunch");
+                if bunch.is_empty() {
+                    break;
+                }
+                found.extend(bunch);
+            },
+            crate::rows::Arriving::Written(mut bunches, of) => loop {
+                assert_eq!(Some(of), form);
+                let bunch = bunches.next().await.expect("a bunch");
+                if bunch.ends.is_empty() {
+                    break;
+                }
+                let row = |text: &[u8]| am_value::json::parse(&String::from_utf8_lossy(text)).expect("a row as JSON");
+                let is_tagged = of == am_value::json::raw::Form::Tagged;
+                found.extend(
+                    bunch.rows().map(row).map(|row| if is_tagged { am_sandbox::value::read(row) } else { row }),
+                );
+            },
         }
-        streamed.extend(bunch);
+        assert_eq!(
+            am_value::json::to_string(&Bson::Array(found.clone())),
+            expected,
+            "the rows as they arrive, {form:?}"
+        );
+        if form.is_none() {
+            streamed = found;
+        }
     }
-    assert_eq!(am_value::json::to_string(&Bson::Array(streamed)), expected, "the rows as they arrive");
+    assert_eq!(streamed.len(), values.len());
     values
 }
 

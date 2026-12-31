@@ -499,6 +499,62 @@ pub fn parse(type_oid: u32, text: &str, to_utc: impl Fn(i64) -> i64 + Copy) -> R
     })
 }
 
+/// Whether a column of this type of PostgreSQL itself is a whole number for [`parse`].
+#[must_use]
+pub const fn is_integer(type_oid: u32) -> bool {
+    matches!(type_oid, 20 | 21 | 23 | 26)
+}
+
+/// Whether [`parse`] gives the text of a column of this type as it is : every type of PostgreSQL itself it reads in no other
+/// way (a test holds the two against each other).
+#[must_use]
+pub const fn is_text(type_oid: u32) -> bool {
+    type_oid < FIRST_USER_OID
+        && !is_integer(type_oid)
+        && !matches!(
+            type_oid,
+            16 | 17
+                | 114
+                | 199
+                | 600
+                | 651
+                | 700
+                | 701
+                | 718
+                | 791
+                | 1000
+                | 1001
+                | 1005
+                | 1007
+                | 1008
+                | 1009
+                | 1014
+                | 1015
+                | 1016
+                | 1017
+                | 1021
+                | 1022
+                | 1028
+                | 1040
+                | 1041
+                | 1082
+                | 1114
+                | 1115
+                | 1182
+                | 1183
+                | 1184
+                | 1185
+                | 1186
+                | 1187
+                | 1231
+                | 1270
+                | 2951
+                | 3802
+                | 3807
+                | 3907
+        )
+}
+
 /// `parsePoint` : `(x,y)` as `{ x, y }`, `null` for what does not start with `(`.
 fn parse_point(text: &str) -> Bson {
     if !text.starts_with('(') {
@@ -903,6 +959,22 @@ mod tests {
             text_of(&bson!([1, "a\"b", null, ["c\\d"], true])).as_deref(),
             Some(r#"{"1","a\"b",NULL,{"c\\d"},"true"}"#)
         );
+    }
+
+    /// Who writes a column without reading it first ([`is_text`], [`is_integer`]) writes what [`parse`] reads.
+    #[test]
+    fn a_column_which_is_its_text_is_one_no_reader_changes() {
+        for type_oid in 0..FIRST_USER_OID {
+            // (`{x` is no array, no JSON and no number, and starts no point, no circle and no bytes.)
+            let is_same = ["{x", "", "7"].iter().all(|text| {
+                parse(type_oid, text, |millis| millis).is_ok_and(|value| value == Bson::String((*text).to_owned()))
+            });
+            assert_eq!(is_text(type_oid), is_same, "{type_oid}");
+            let is_number =
+                parse(type_oid, "12abc", |millis| millis) == Ok(bson!(12)) && type_oid != 700 && type_oid != 701;
+            assert_eq!(is_integer(type_oid), is_number, "{type_oid}");
+        }
+        assert!(!is_text(FIRST_USER_OID) && !is_integer(FIRST_USER_OID));
     }
 
     #[test]

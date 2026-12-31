@@ -248,12 +248,15 @@ impl Default for Options {
 }
 
 /// A statement : its text, and the values of its parameters in their order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Built {
     /// The text.
     pub sql: String,
     /// The values.
     pub values: Vec<Bson>,
+    /// Its rows are found the same way whatever the values are : a page of a table in no order, or the one row of a key. So a
+    /// database can keep it, with its plan, for the next time it is asked. Whoever has it built says so.
+    pub has_one_plan: bool,
 }
 
 /// Why a query gave no statement.
@@ -311,7 +314,7 @@ impl Builder {
 
     /// The statement it built.
     fn built(self, sql: String) -> Built {
-        Built { sql, values: self.values }
+        Built { sql, values: self.values, has_one_plan: false }
     }
 
     /// A name of a table or a column as the dialect writes it : every part between dots in quotes (`quote`).

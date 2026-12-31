@@ -147,7 +147,7 @@ async fn a_runner_works_below_a_folder_called_temp() {
 }
 
 fn code(text: &str) -> Code {
-    Code { api_category: "INSTANCES".to_owned(), code: text.to_owned(), ..Code::default() }
+    Code { api_category: "INSTANCES".to_owned(), code: text.into(), ..Code::default() }
 }
 
 fn job(codes: Vec<Code>, req: Document) -> Job {
@@ -380,7 +380,7 @@ async fn an_error_names_the_lines_of_the_code_as_it_was_written(runner: Runner) 
     assert!(stack[1].contains("MainSandbox.ts:4:"), "{stack:?}");
 
     let mapped = Code {
-        source_map: Some(source_map.to_owned()),
+        source_map: Some(source_map.into()),
         kind: Some("pre_hook".to_owned()),
         name: Some("check".to_owned()),
         ..code(text)
@@ -498,6 +498,70 @@ async fn what_g_sys_is_asked_for_is_done_by_this_process(runner: Runner) {
     assert!(started.elapsed() < Duration::from_millis(20 * 5 + 400), "{:?}", started.elapsed());
 }
 
+/// The methods of `g.sys` are made when the code asks for them. Code which looks at them as a whole (a copy with a method of its
+/// own, for a test) finds every one, and what it puts in the place of one stays there.
+async fn code_finds_every_method_of_g_sys_however_it_looks_at_it(runner: Runner) {
+    let text = concat!(
+        "module.exports = async g => {\n",
+        " const read = g.sys.db.getAll, copy = { ...g.sys, db: { ...g.sys.db, count: async () => 7 } };\n",
+        " const parts = Object.keys(g.sys), few = ['db', 'system', 'cache', 'test'].filter(part => Object.keys(g.sys[part]).length < 2);\n",
+        " const all = Object.values(copy.db).filter(one => typeof one === 'function').length;\n",
+        " const same = [copy.db.getAll === read, g.sys.db.getAll === read, 'query' in g.sys.db, 'none' in g.sys.db, g.sys.db.none === undefined];\n",
+        " const own = [await copy.db.count(), (await copy.db.getAll({})).length, await copy.db.gen.getAllGen({}), await copy.system.getSecret('a')];\n",
+        " g.sys.cache.getKey = async key => 'mine ' + key; delete g.sys.cache.setKey;\n",
+        " const changed = [await g.sys.cache.getKey('k'), typeof g.sys.cache.setKey, Object.keys(g.sys.cache).includes('getKey')];\n",
+        " return { parts, few, isAll: all === Object.keys(g.sys.db).length - 1 && all > 10, first: Object.keys(g.sys.db)[0], same, own, changed };\n",
+        "};",
+    );
+    let tables = Arc::new(Tables { calls: AtomicUsize::new(0) });
+    let job = job(vec![code(text)], doc! {});
+    let ran = runner.run(&job, tables, Some(Duration::from_secs(20))).await.expect("a run");
+    assert_eq!(errors(&ran), []);
+    assert_eq!(
+        ran.res.get("output"),
+        Some(&bson!({
+            "parts": ["db", "system", "cache", "test"],
+            "few": [],
+            "isAll": true,
+            "first": "gen",
+            "same": [true, true, true, false, true],
+            "own": [7, 1, "db.gen.getAllGen", "system.getSecret"],
+            "changed": ["mine k", "undefined", true],
+        }))
+    );
+}
+
+/// Whoever prints a part of `g.sys`, closes it or asks what it is finds a plain object with every method, whichever the code
+/// asked for before.
+async fn a_part_of_g_sys_is_a_plain_object_to_whoever_prints_or_closes_it(runner: Runner) {
+    let text = concat!(
+        "module.exports = async g => {\n",
+        " const { cache, db, system } = g.sys, isPlain = o => Object.getPrototypeOf(o) === Object.prototype && o.constructor === Object;\n",
+        " const one = cache.getKey, printed = require('util').inspect(cache), names = Object.keys(cache);\n",
+        " const isPrinted = printed.startsWith('{') && names.length > 5 && names.every(name => printed.includes(`${name}:`));\n",
+        " const whole = require('util').inspect(g.sys);\n",
+        " Object.freeze(db); db.getAll = 'mine'; db.added = 1;\n",
+        " const closed = [Object.isFrozen(db), typeof db.getAll, 'added' in db, Object.keys(db).length > 10, isPlain(db)];\n",
+        " return { isPrinted, inAll: ['getSecret:', 'callExternalApi:'].every(name => whole.includes(name)), isSame: cache.getKey === one,\n",
+        "  closed, called: (await db.getAll({})).length, plain: [isPlain(cache), isPlain(system), Object.isFrozen(system)] };\n",
+        "};",
+    );
+    let tables = Arc::new(Tables { calls: AtomicUsize::new(0) });
+    let ran = runner.run(&job(vec![code(text)], doc! {}), tables, Some(Duration::from_secs(20))).await.expect("a run");
+    assert_eq!(errors(&ran), []);
+    assert_eq!(
+        ran.res.get("output"),
+        Some(&bson!({
+            "isPrinted": true,
+            "inAll": true,
+            "isSame": true,
+            "closed": [true, "function", false, true, true],
+            "called": 1,
+            "plain": [true, true, false],
+        }))
+    );
+}
+
 /// A call which fails rejects with the list of its errors, which says its reason as any error does : `e.message`, and the
 /// text of it. The list stays the list : the same items, the same JSON, no key more.
 async fn a_call_which_fails_says_its_reason_as_an_error_does(runner: Runner) {
@@ -525,6 +589,27 @@ async fn a_call_which_fails_says_its_reason_as_an_error_does(runner: Runner) {
     let ran =
         runner.run(&job(vec![code(thrown)], doc! {}), tables, Some(Duration::from_secs(20))).await.expect("a run");
     assert_eq!(errors(&ran), [doc! { "code": 400, "message": "no such table" }]);
+}
+
+/// Code need not wait for what it asks of `g.sys` (an event it sends, `emitEvent` without `await`) : its run ends at once, and
+/// what it asked for is done all the same.
+async fn what_code_does_not_wait_for_is_done_all_the_same(runner: Runner) {
+    let text =
+        "module.exports = async g => { g.sys.system.emitEvent('sold'); g.sys.cache.setKey('a', 1); return 'over'; };";
+    for round in 1..=20 {
+        let tables = Arc::new(Tables { calls: AtomicUsize::new(0) });
+        let ran = runner
+            .run(&job(vec![code(text)], doc! {}), tables.clone(), Some(Duration::from_secs(20)))
+            .await
+            .expect("a run");
+        assert_eq!((errors(&ran), ran.res.get_str("output").ok()), (Vec::new(), Some("over")));
+        // (The answer of the run comes first : the calls may be under way.)
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while tables.calls.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(tables.calls.load(Ordering::SeqCst), 2, "round {round}");
+    }
 }
 
 /// What a runner is asked to call a function of a schema with.
@@ -1183,6 +1268,54 @@ fn long_request(long: &str) -> Document {
     }
 }
 
+/// A part of the request which is a date is another one once the code changed it where it is.
+async fn a_date_of_the_request_which_the_code_changed_comes_back(runner: Runner) {
+    let date = bson::DateTime::from_millis;
+    let req = || doc! { "body": {}, "query": {}, "params": {}, "headers": {}, "at": date(1_700_000_000_000) };
+    for (text, changed) in [
+        ("module.exports = async g => { g.req.at.setTime(5); };", doc! { "at": date(5) }),
+        ("module.exports = async g => { g.req.at.getTime(); };", doc! {}),
+        ("module.exports = async g => { g.req.at = new Date(g.req.at); };", doc! {}),
+    ] {
+        let ran = run(&runner, vec![code(text)], req()).await;
+        assert_eq!(errors(&ran), [], "{text}");
+        assert_eq!(ran.req, changed, "{text}");
+    }
+}
+
+/// A run with large parts is read part by part, where it arrived : neither a text nor a copy is made of all of it, which would
+/// be most of what the run takes of the memory. (The code of the first run looks at what the runner makes from then on.)
+async fn a_large_request_is_never_made_a_text_as_a_whole(runner: Runner) {
+    let looks = concat!(
+        "module.exports = async g => {\n",
+        " const { toString } = Buffer.prototype, { from } = Buffer, most = (globalThis.most = { text: 0, copy: 0 });\n",
+        " Buffer.prototype.toString = function (encoding, start, end) { most.text = Math.max(most.text, (end === undefined ? this.length : end) - (start || 0)); return toString.apply(this, arguments); };\n",
+        " Buffer.from = function (what) { if (ArrayBuffer.isView(what)) most.copy = Math.max(most.copy, what.length); return from.apply(Buffer, arguments); };\n",
+        "};",
+    );
+    assert_eq!(errors(&run(&runner, vec![code(looks)], doc! {}).await), []);
+    let counts = "module.exports = async g => ({ text: globalThis.most.text, copy: globalThis.most.copy, body: g.req.body.text.length, query: g.req.query.text.length, last: g.req.query.text.slice(-3), of: g.req.last });";
+    // Letters of one byte each, and of three.
+    for letters in ["abc", "\u{928}\u{92e}\u{938}"] {
+        let text = letters.repeat(700_000);
+        let part = i64::try_from(text.len()).expect("a length");
+        let req = doc! { "body": { "text": &text }, "query": { "text": &text }, "params": {}, "headers": {}, "last": letters };
+        for plain in [true, false] {
+            let job = Job { plain, ..job(vec![code(counts)], req.clone()) };
+            let ran = runner.run(&job, Arc::new(NoCalls), Some(Duration::from_secs(20))).await.expect("a run");
+            assert_eq!(errors(&ran), [], "{letters} (plain {plain})");
+            let given = ran.res.get_document("output").expect("an output");
+            let number = |name: &str| given.get(name).and_then(am_value::js::value::as_number).expect("a number");
+            assert_eq!((number("body"), number("query")), (2_100_000.0, 2_100_000.0), "{letters} (plain {plain})");
+            assert_eq!((given.get_str("last").ok(), given.get_str("of").ok()), (Some(letters), Some(letters)));
+            #[expect(clippy::cast_precision_loss, reason = "some millions")]
+            let most = part as f64 * 1.5;
+            assert!(number("text") < most && number("copy") < most, "{letters} (plain {plain}) : {given}");
+            assert_eq!(ran.req, doc! {}, "{letters} (plain {plain})");
+        }
+    }
+}
+
 async fn the_parts_of_a_request_are_read_when_the_code_reads_them(runner: Runner) {
     let long = "x".repeat(80);
     // Each piece of code, what it changed of the request, and what it gave. Whatever the code does with the parts of
@@ -1212,6 +1345,12 @@ async fn the_parts_of_a_request_are_read_when_the_code_reads_them(runner: Runner
             "parts are set without being read",
             "module.exports = async g => { g.req.headers = { only: 'this' }; g.req.apiUser = null; g.req.requestId = 'r2'; g.req.added = { a: 'b' }; };",
             doc! { "headers": { "only": "this" }, "apiUser": Bson::Null, "requestId": "r2", "added": { "a": "b" } },
+            Bson::Null,
+        ),
+        (
+            "parts are emptied, and small ones are changed",
+            "module.exports = async g => { const { auth, query } = g.req; delete auth.authAMDB; delete query.find; delete query.limit; g.req.list.length = 0; g.req.stopExecutionOnReturn = false; g.req.requestId = null; };",
+            doc! { "auth": {}, "query": {}, "list": [], "stopExecutionOnReturn": false, "requestId": Bson::Null },
             Bson::Null,
         ),
         (
@@ -1443,6 +1582,8 @@ async fn a_large_request_arrives_whole_however_its_frame_is_cut(runner: Runner) 
 
 on_every_runtime!(
     a_large_request_arrives_whole_however_its_frame_is_cut,
+    a_date_of_the_request_which_the_code_changed_comes_back,
+    a_large_request_is_never_made_a_text_as_a_whole,
     the_parts_of_a_request_are_read_when_the_code_reads_them,
     what_an_api_made_is_read_when_a_hook_reads_it,
     the_mocks_of_a_test_case_answer_values_errors_and_functions_as_often_as_they_say,
@@ -1456,7 +1597,10 @@ on_every_runtime!(
     what_is_thrown_becomes_the_errors_of_the_answer,
     the_logger_writes_to_the_logs_of_the_answer,
     what_g_sys_is_asked_for_is_done_by_this_process,
+    code_finds_every_method_of_g_sys_however_it_looks_at_it,
+    a_part_of_g_sys_is_a_plain_object_to_whoever_prints_or_closes_it,
     a_call_which_fails_says_its_reason_as_an_error_does,
+    what_code_does_not_wait_for_is_done_all_the_same,
     a_function_of_a_schema_is_called_with_a_value_and_its_row,
     a_request_of_http_the_backend_asks_for_leaves_from_the_runner,
     a_body_which_is_no_text_goes_and_comes_back_as_the_bytes_it_is,

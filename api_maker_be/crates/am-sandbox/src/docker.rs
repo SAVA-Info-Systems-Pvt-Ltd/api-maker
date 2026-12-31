@@ -568,15 +568,25 @@ async fn open_pipe(pipe: &str) -> std::io::Result<tokio::net::windows::named_pip
     }
 }
 
+/// The connection of one request to the engine, closed when the request is over or given up : the engine ends a build whose
+/// caller is gone, and would go on with it for a connection which stays open.
+struct Connection(tokio::task::JoinHandle<()>);
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn exchange<S>(stream: S, method: Method, path: &str, body: Option<(&str, Vec<u8>)>) -> Result<Answer, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|error| error.to_string())?;
-    tokio::spawn(async move {
+    let _connection = Connection(tokio::spawn(async move {
         let _ = connection.await;
-    });
+    }));
     let mut request = Request::builder().method(method).uri(path).header("host", "docker");
     let bytes = match body {
         Some((kind, bytes)) => {
@@ -605,9 +615,9 @@ where
 {
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|error| error.to_string())?;
-    tokio::spawn(async move {
+    let _connection = Connection(tokio::spawn(async move {
         let _ = connection.await;
-    });
+    }));
     let mut request = Request::builder().method(method).uri(path).header("host", "docker");
     let bytes = match body {
         Some((kind, bytes)) => {
@@ -868,6 +878,9 @@ pub struct DockerHost {
     /// process makes is not the folder its containers are given (a `/tmp` of its own, an engine which runs in a
     /// machine of its own), or their agents can not listen there. No sandbox is given one any more.
     no_sockets: std::sync::atomic::AtomicBool,
+    /// Whoever runs this server said that the folder of the sockets is one the containers see too : a sandbox is reached at
+    /// its socket, and none of its ports is published on this machine ([`DockerHost::without_ports`]).
+    only_sockets: std::sync::atomic::AtomicBool,
 }
 
 impl DockerHost {
@@ -889,6 +902,7 @@ impl DockerHost {
             folders: parking_lot::Mutex::default(),
             processors: std::sync::OnceLock::new(),
             no_sockets: std::sync::atomic::AtomicBool::new(false),
+            only_sockets: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -926,6 +940,16 @@ impl DockerHost {
         } else {
             tracing::debug!(folder = %folder.display(), "the folder of the sockets of the sandboxes has too long a path : the sandboxes are reached by their ports");
         }
+        self
+    }
+
+    /// The host whose sandboxes are reached at their sockets alone ([`DockerHost::with_sockets`]) : no port of a sandbox is
+    /// published. What publishes one is a process more for each sandbox, and a port of this machine others could find. For
+    /// whoever knows that the folder is one the containers see too. When a sandbox does not answer there after all, the next
+    /// ones get their ports again.
+    #[must_use]
+    pub fn without_ports(self) -> Self {
+        self.only_sockets.store(self.sockets.is_some(), std::sync::atomic::Ordering::Relaxed);
         self
     }
 
@@ -1130,17 +1154,11 @@ impl Host for DockerHost {
     }
 
     /// The container is not privileged : the code of an account runs in it, and must not reach this machine
-    /// ([`host_config`]). It publishes the port of the agent on a port of this machine, and reaches this machine as
-    /// `host.docker.internal`.
+    /// ([`host_config`]). It publishes the port of the agent on a port of this machine, unless its sandboxes are reached at
+    /// their sockets alone, and reaches this machine as `host.docker.internal`.
     fn start<'a>(&'a self, start: &'a Start) -> BoxFuture<'a, Result<Started, Error>> {
         Box::pin(async move {
             let docker = &self.docker;
-            let port = format!("{}/tcp", agent::PORT);
-            let mut exposed = Document::new();
-            exposed.insert(port.clone(), Document::new());
-            let mut bindings = Document::new();
-            let host_port = start.port.map(|port| port.to_string()).unwrap_or_default();
-            bindings.insert(port, vec![Bson::Document(doc! { "HostIp": "127.0.0.1", "HostPort": host_port })]);
             let mut env = start.env.clone();
             env.push(format!("{}={}", agent::TOKEN_VARIABLE, start.token));
             // The folder of its socket, when this host gives its sandboxes one : bound into the container, where the
@@ -1150,6 +1168,15 @@ impl Host for DockerHost {
             if let Some(folder) = &folder {
                 binds.push(format!("{}:{}", folder.display(), agent::SOCKET_FOLDER));
                 env.push(format!("{}={}/{}", agent::SOCKET_VARIABLE, agent::SOCKET_FOLDER, agent::SOCKET_NAME));
+            }
+            let port = format!("{}/tcp", agent::PORT);
+            let mut exposed = Document::new();
+            exposed.insert(port.clone(), Document::new());
+            let is_published = folder.is_none() || !self.only_sockets.load(std::sync::atomic::Ordering::Relaxed);
+            let mut bindings = Document::new();
+            if is_published {
+                let host_port = start.port.map(|port| port.to_string()).unwrap_or_default();
+                bindings.insert(port, vec![Bson::Document(doc! { "HostIp": "127.0.0.1", "HostPort": host_port })]);
             }
             let forget = |folder: Option<PathBuf>| async move {
                 if let Some(folder) = folder {
@@ -1175,9 +1202,21 @@ impl Host for DockerHost {
                 Ok(id) => id,
             };
             let ready = async {
+                let deadline = tokio::time::Instant::now() + start.patience;
+                while let (false, Some(folder)) = (is_published, &folder) {
+                    if let Some(socket) = at_socket(folder, &start.token).await {
+                        return Ok((start.port.unwrap_or_default(), None, Some(socket)));
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        // The folder is not one the two share : the next sandboxes are reached by their ports.
+                        self.only_sockets.store(false, std::sync::atomic::Ordering::Relaxed);
+                        tracing::warn!(folder = %folder.display(), "a sandbox did not answer at its socket : the ports of the next ones are published");
+                        return Err(Error::Sandbox("the sandbox did not answer at its socket in time".to_owned()));
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
                 let (port, own) = docker.published(&id, agent::PORT).await?;
                 // The port takes connections before the agent listens behind it : the agent is asked itself.
-                let deadline = tokio::time::Instant::now() + start.patience;
                 loop {
                     if agent::is_up(("127.0.0.1", port), Some(&start.token)).await {
                         // (The agent listens at its socket before it listens on its port.)
@@ -1400,12 +1439,13 @@ async fn at_socket(folder: &Path, token: &str) -> Option<PathBuf> {
 /// an account stops here and not at the limits of this machine.
 const MOST_PROCESSES: i64 = 4096;
 
-/// What a sandbox may do on this machine. The code of accounts runs in it, so it gets no devices of this machine and
-/// only the capabilities a runner needs to work as root in its own folders and to stop its own processes.
+/// What a sandbox may do on this machine, and the only place which says it : every container API Maker makes for an account
+/// has these. The code of accounts runs in it, so it gets no devices of this machine, none of its networks, processes or
+/// memory, and only the capabilities a runner needs to work as root in its own folders and to stop its own processes.
 ///
 /// `no-new-privileges` keeps a program from gaining rights through the set-user-id bit, and Docker's default seccomp
-/// profile stays on. `limits` : the most memory (without more of it as swap) and the most processors it may take, and its
-/// shared memory.
+/// profile stays on. When the machine has no memory left, Linux ends a sandbox and not a database (`OomScoreAdj`).
+/// `limits` : the most memory (without more of it as swap) and the most processors it may take, and its shared memory.
 fn host_config(binds: Vec<String>, bindings: Document, limits: crate::house::Limits) -> Document {
     let bytes = |limit: Option<u64>| limit.and_then(|limit| i64::try_from(limit).ok()).unwrap_or(0);
     let memory = bytes(limits.memory);
@@ -1416,6 +1456,9 @@ fn host_config(binds: Vec<String>, bindings: Document, limits: crate::house::Lim
         "CapDrop": ["ALL"],
         "CapAdd": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"],
         "SecurityOpt": ["no-new-privileges"],
+        "NetworkMode": "bridge",
+        "RestartPolicy": { "Name": "no" },
+        "OomScoreAdj": 700,
         "PidsLimit": MOST_PROCESSES,
         "Memory": memory,
         "MemorySwap": memory,
@@ -1511,6 +1554,11 @@ mod tests {
         for reaches_the_machine in ["SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "NET_ADMIN", "MKNOD", "SYS_PTRACE"] {
             assert!(!capabilities.contains(&Bson::String(reaches_the_machine.to_owned())), "{reaches_the_machine}");
         }
+        for shares_with_the_machine in ["PidMode", "IpcMode", "UsernsMode", "Devices", "VolumesFrom"] {
+            assert!(!config.contains_key(shares_with_the_machine), "{shares_with_the_machine}");
+        }
+        assert_eq!(config.get_str("NetworkMode").ok(), Some("bridge"));
+        assert_eq!(config.get_i32("OomScoreAdj").ok(), Some(700));
         assert_eq!(config.get_i64("PidsLimit").ok(), Some(MOST_PROCESSES));
         assert_eq!((config.get_i64("Memory").ok(), config.get_i64("NanoCpus").ok()), (Some(0), Some(0)), "no limit");
         // The limits of a house : memory without more of it as swap, processors in billionths.
@@ -1698,6 +1746,165 @@ mod tests {
         // (A folder of sockets which is not there is none to sweep.)
         sweep(&sockets.join("nowhere"), Duration::ZERO);
         let _ = std::fs::remove_dir_all(&sockets);
+    }
+
+    /// Nobody waits for a build any more (it took too long, whoever asked is gone) : its connection is closed, which is how the
+    /// engine hears of it. Before it answered, and while it says what each step printed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_request_which_is_given_up_closes_its_connection() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        for says in ["", "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nstep1\r\n"] {
+            let folder = tempfile::Builder::new().prefix("am-g").tempdir_in("/tmp").expect("a folder");
+            let listener = tokio::net::UnixListener::bind(folder.path().join("d.sock")).expect("a socket");
+            let engine = Docker { endpoint: Endpoint::Socket(folder.path().join("d.sock")) };
+            let heard = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.expect("a request");
+                let mut read = vec![0_u8; 64 * 1024];
+                let count = stream.read(&mut read).await.expect("a request");
+                stream.write_all(says.as_bytes()).await.expect("said");
+                // It goes on for as long as the connection is open.
+                while stream.read(&mut read[count..]).await.is_ok_and(|more| more > 0) {}
+                String::from_utf8_lossy(&read[..count]).into_owned()
+            });
+            let files: [(&str, &[u8], u32); 1] = [("Dockerfile", b"FROM scratch", 0o644)];
+            let built = tokio::time::timeout(Duration::from_millis(300), engine.build("am/given-up:1", &files)).await;
+            assert!(built.is_err(), "it never ends");
+            let heard = tokio::time::timeout(Duration::from_secs(5), heard).await.expect("the connection is closed");
+            assert!(heard.expect("heard").starts_with("POST /build?t=am"), "{says}");
+        }
+    }
+
+    /// A tiny engine of Docker, at a socket : it notes what is asked of it, and runs one agent for each container, in the
+    /// folder it was given when `shares` says that it sees the same folders as this machine.
+    #[cfg(unix)]
+    struct Engine {
+        folder: tempfile::TempDir,
+        asked: Arc<parking_lot::Mutex<Vec<(String, String)>>>,
+    }
+
+    #[cfg(unix)]
+    impl Engine {
+        async fn start(shares: bool) -> Self {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let folder = tempfile::Builder::new().prefix("am-e").tempdir_in("/tmp").expect("a folder");
+            let listener = tokio::net::UnixListener::bind(folder.path().join("d.sock")).expect("a socket");
+            let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let noted = Arc::clone(&asked);
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let noted = Arc::clone(&noted);
+                    tokio::spawn(async move {
+                        let mut read = Vec::new();
+                        let mut piece = [0_u8; 8192];
+                        loop {
+                            let end = read.windows(4).position(|part| part == b"\r\n\r\n");
+                            let head = end.map(|end| String::from_utf8_lossy(&read[..end]).into_owned());
+                            let length = head.as_deref().map_or(0, |head| {
+                                let line = head.lines().find(|line| line.to_lowercase().starts_with("content-length:"));
+                                line.and_then(|line| line.split(':').nth(1)?.trim().parse::<usize>().ok()).unwrap_or(0)
+                            });
+                            if end.is_some_and(|end| read.len() >= end + 4 + length) {
+                                break;
+                            }
+                            match stream.read(&mut piece).await {
+                                Ok(count) if count > 0 => read.extend_from_slice(&piece[..count]),
+                                _ => return,
+                            }
+                        }
+                        let text = String::from_utf8_lossy(&read).into_owned();
+                        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                        let line = head.lines().next().unwrap_or_default().to_owned();
+                        noted.lock().push((line.clone(), body.to_owned()));
+                        if line.contains("/containers/create") && shares {
+                            let given = body.split('"').find_map(|part| {
+                                part.strip_suffix(&format!(":{}", agent::SOCKET_FOLDER)).map(PathBuf::from)
+                            });
+                            if let Some(given) = given {
+                                tokio::spawn(listens_as_an_agent(given.join(agent::SOCKET_NAME)));
+                            }
+                        }
+                        let (status, said) = match &line {
+                            line if line.contains("/containers/create") => ("201 Created", r#"{"Id":"abc"}"#),
+                            line if line.contains("/start") => ("204 No Content", ""),
+                            line if line.contains("/json") => ("200 OK", r#"{"NetworkSettings":{"Ports":{}}}"#),
+                            _ => ("200 OK", "{}"),
+                        };
+                        let length = said.len();
+                        let answer =
+                            format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{said}");
+                        let _ = stream.write_all(answer.as_bytes()).await;
+                    });
+                }
+            });
+            Self { folder, asked }
+        }
+
+        fn host(&self) -> DockerHost {
+            let engine = Docker { endpoint: Endpoint::Socket(self.folder.path().join("d.sock")) };
+            let supply =
+                Supply { named: None, beside: None, cache: self.folder.path().join("agent"), builder: String::new() };
+            DockerHost::new(engine, "am/sandbox-test", supply, None).with_sockets(self.folder.path().join("l"))
+        }
+
+        fn created(&self) -> Vec<String> {
+            let asked = self.asked.lock();
+            asked.iter().filter(|(line, _)| line.contains("/containers/create")).map(|(_, body)| body.clone()).collect()
+        }
+    }
+
+    /// Answers at a socket as an agent does which is asked whether it is there, some moments after its container started.
+    #[cfg(unix)]
+    async fn listens_as_an_agent(socket: PathBuf) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let listener = tokio::net::UnixListener::bind(socket).expect("a socket");
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = [0_u8; 512];
+            let _ = stream.read(&mut asked).await;
+            let length = u32::try_from(am_agent::PONG.len()).unwrap_or_default();
+            let _ = stream.write_all(&[&length.to_be_bytes()[..], am_agent::PONG].concat()).await;
+        }
+    }
+
+    /// One which is reached at its socket alone has no port on this machine, and what publishes one is not started. When its
+    /// folder is none the containers see after all, the next one gets its port again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sandbox_which_is_reached_at_its_socket_alone_publishes_no_port() {
+        let start = Start {
+            name: "AM____38246____user____40000____608ea15e890e0c4d20101a4d".to_owned(),
+            image: "am/sandbox-test:0f".to_owned(),
+            env: Vec::new(),
+            binds: Vec::new(),
+            port: Some(40000),
+            token: "a token".to_owned(),
+            patience: Duration::from_millis(900),
+            limits: crate::house::Limits::default(),
+        };
+        let engine = Engine::start(true).await;
+        let host = engine.host().without_ports();
+        let started = Host::start(&host, &start).await.expect("started");
+        assert_eq!((started.port, started.address), (40000, None));
+        assert!(started.socket.as_ref().is_some_and(|socket| socket.ends_with(agent::SOCKET_NAME)), "{started:?}");
+        let created = engine.created();
+        assert!(created.len() == 1 && created[0].contains(r#""PortBindings":{}"#), "{created:?}");
+        assert!(!engine.asked.lock().iter().any(|(line, _)| line.contains("/json")), "Nobody asks for its port.");
+        // The containers do not see the folder : this start fails, and says why ; the next one asks for a port.
+        let engine = Engine::start(false).await;
+        let host = engine.host().without_ports();
+        let failed = Host::start(&host, &start).await.expect_err("nothing answers");
+        assert!(failed.to_string().contains("did not answer at its socket"), "{failed}");
+        let _ = Host::start(&host, &start).await.expect_err("nothing answers there either");
+        assert!(engine.created()[1].contains(r#""HostIp":"127.0.0.1""#), "{:?}", engine.created());
+        // Nobody said that the folder is shared : the port is published as always.
+        let engine = Engine::start(true).await;
+        let _ = Host::start(&engine.host(), &start).await.expect_err("this engine publishes nothing");
+        assert!(engine.created()[0].contains(r#""HostIp":"127.0.0.1""#), "{:?}", engine.created());
+        // A host without a folder has nothing but the port.
+        let host =
+            DockerHost::new(Docker { endpoint: Endpoint::Tcp("127.0.0.1:1".to_owned()) }, "x", Supply::default(), None);
+        assert!(!host.without_ports().only_sockets.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]

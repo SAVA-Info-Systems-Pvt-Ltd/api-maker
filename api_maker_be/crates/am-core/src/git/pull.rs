@@ -887,8 +887,8 @@ async fn warm_up(app: &Arc<App>, user: &Document) -> Result<(), Thrown> {
     let run = CodeToRun {
         code: am_sandbox::Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: made.code,
-            source_map: Some(made.map).filter(|map| !map.is_empty()),
+            code: made.code.into(),
+            source_map: Some(made.map).filter(|map| !map.is_empty()).map(Into::into),
             ..am_sandbox::Code::default()
         },
         native: Bson::Boolean(false),

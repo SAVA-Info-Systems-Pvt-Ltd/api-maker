@@ -7,6 +7,8 @@
 //! returned as `g.res.output`. What the code returns is the data of the answer, unless the code names a kind of
 //! content (`g.res.contentType`) : then what it returned is the whole answer.
 
+#[cfg(test)]
+mod long_code_tests;
 mod uploads;
 
 use std::sync::Arc;
@@ -25,13 +27,14 @@ use crate::engine::Family;
 use crate::error::{Exception, Outcome, Thrown};
 use crate::files::{self, Sending};
 use crate::instance::after::{self, DependsOn};
-use crate::instance::hooks::{self, Coded, Hooks, Query};
+use crate::instance::hooks::{self, Coded, Hooks, PostHooks, Query};
 use crate::instance::to_row::{self, Mode};
 use crate::instance::to_schema::Table;
 use crate::instance::{Done, Failure, Given, Handled, access, context, fill, set_execution_time, shape};
 use crate::messages::message_with;
 use crate::request::{Api, ApiRequest, Common};
 use crate::response::{self, ByCode, Envelope, Failed, Slot};
+use crate::stored_code::Holder;
 use crate::system::events::Trigger;
 
 /// What a call of a custom API gave.
@@ -675,15 +678,14 @@ enum Written {
 /// The hooks of the versions of a custom API (`executePreHooks` with the versions of the API) : the ones which
 /// come before the code are the ones of the versions which are in use, the ones which come after it the ones
 /// of every version.
-fn hooks_of(api: &Document) -> (Vec<Document>, Vec<Document>) {
+fn hooks_of(api: &Arc<Document>) -> (Vec<Holder<'_>>, Vec<Holder<'_>>) {
     let mut pre = Vec::new();
     let mut post = Vec::new();
-    for version in api.get_array("versions").into_iter().flatten().filter_map(Bson::as_document) {
-        let of = |kind: &str| version.get_array(kind).into_iter().flatten().filter_map(Bson::as_document).cloned();
-        if version.get("isActive") == Some(&Bson::Boolean(true)) {
-            pre.extend(of("preHooks"));
+    for version in Holder::stored(api).each("versions") {
+        if version.document().get("isActive") == Some(&Bson::Boolean(true)) {
+            pre.extend(version.each("preHooks"));
         }
-        post.extend(of("postHooks"));
+        post.extend(version.each("postHooks"));
     }
     (pre, post)
 }
@@ -699,11 +701,11 @@ struct Places {
 
 impl Places {
     /// The places of the code of an API and of the hooks of its versions.
-    fn of(api: &Document) -> Self {
+    fn of(api: &Arc<Document>) -> Self {
         let (pre, post) = hooks_of(api);
         let mut places = Self::default();
-        for code in std::iter::once(api).chain(&pre).chain(&post) {
-            places.add(code.get("runOnNativeProcess").unwrap_or(&Bson::Undefined));
+        for code in std::iter::once(Holder::stored(api)).chain(pre).chain(post) {
+            places.add(code.document().get("runOnNativeProcess").unwrap_or(&Bson::Undefined));
         }
         places
     }
@@ -776,7 +778,7 @@ async fn answer(
     app: &Arc<App>,
     request: &mut ApiRequest,
     am: &mut Common,
-    api: &Document,
+    api: &Arc<Document>,
     runs_for: For,
     testing: Option<&Testing>,
 ) -> Result<Made, Box<Failure>> {
@@ -796,9 +798,10 @@ async fn answer(
     {
         return Err(failed(am, Thrown::Errors(vec![doc! { "code": status::BAD_REQUEST, "message": refused }])));
     }
-    am.code.post_hooks = if test_hook { Vec::new() } else { post };
+    am.code.post_hooks = if test_hook { PostHooks::Left(Vec::new()) } else { PostHooks::Stored };
     am.code.ran = true;
-    let codes = if test_hook { Vec::new() } else { in_its_sandboxes(hooks::codes_of(am, pre.iter(), "pre_hook"), api) };
+    let codes =
+        if test_hook { Vec::new() } else { in_its_sandboxes(hooks::codes_of(am, pre.into_iter(), "pre_hook"), api) };
     if !codes.is_empty() {
         codes.iter().for_each(|code| places.add(&code.native));
         let ran = hooks::run_codes(app, request, am, &mut Query::Sent, &codes).await;
@@ -855,13 +858,13 @@ async fn answer(
                 } else {
                     api.get("runOnNativeProcess").cloned().unwrap_or(Bson::Undefined)
                 };
-                let map = Some(compiled.map).filter(|map| !map.is_empty());
-                (category, compiled.code, map, native, language, runtime)
+                let map = Some(compiled.map).filter(|map| !map.is_empty()).map(Into::into);
+                (category, compiled.code.into(), map, native, language, runtime)
             }
             None => (
                 ApiCategory::CustomApis.name().to_owned(),
-                api.get_str("functionCodeJS").unwrap_or_default().to_owned(),
-                api.get_str("functionCodeMap").ok().filter(|map| !map.is_empty()).map(str::to_owned),
+                Holder::stored(api).text("functionCodeJS").unwrap_or_default(),
+                Holder::stored(api).text("functionCodeMap").filter(|map| !map.is_empty()),
                 api.get("runOnNativeProcess").cloned().unwrap_or(Bson::Undefined),
                 of_api,
                 runtime_of_api,
@@ -883,7 +886,7 @@ async fn answer(
             runtime,
             separate: api.get_document("separateSandboxSettings").ok().cloned(),
         }];
-        let post = hooks::codes_of(am, am.code.post_hooks.iter(), "post_hook");
+        let post = hooks::codes_of(am, hooks::following(am).into_iter(), "post_hook");
         codes.extend(in_its_sandboxes(post, api));
         codes.iter().for_each(|code| places.add(&code.native));
         // Rows the code hands back without looking at them go into the answer as they are written, when nothing
@@ -1105,18 +1108,20 @@ mod tests {
     #[test]
     fn the_hooks_before_the_code_are_the_ones_of_the_versions_in_use() {
         let hook = |name: &str| Bson::Document(doc! { "name": name });
-        let api = doc! { "versions": [
+        let api = Arc::new(doc! { "versions": [
             { "isActive": true, "preHooks": [hook("a")], "postHooks": [hook("b")] },
             { "isActive": false, "preHooks": [hook("c")], "postHooks": [hook("d")] },
             { "preHooks": [hook("e")] },
-        ] };
-        let names = |hooks: Vec<Document>| -> Vec<String> {
-            hooks.iter().map(|hook| hook.get_str("name").unwrap_or_default().to_owned()).collect()
+        ] });
+        let names = |hooks: Vec<Holder<'_>>| -> Vec<String> {
+            hooks.iter().map(|hook| hook.document().get_str("name").unwrap_or_default().to_owned()).collect()
         };
         let (pre, post) = hooks_of(&api);
         assert_eq!(names(pre), ["a"]);
         assert_eq!(names(post), ["b", "d"]);
-        assert_eq!(hooks_of(&doc! {}), (Vec::new(), Vec::new()));
+        let none = Arc::default();
+        let (pre, post) = hooks_of(&none);
+        assert!(pre.is_empty() && post.is_empty());
     }
 
     #[test]

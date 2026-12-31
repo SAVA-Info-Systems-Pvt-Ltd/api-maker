@@ -20,6 +20,7 @@ use crate::consts::ApiCategory;
 use crate::error::{Outcome, Thrown};
 use crate::request::{ApiRequest, ApiUser, Common, Sender};
 use crate::response::Slot;
+use crate::stored_code::{self, Holder};
 
 /// The hooks an API runs with : the documents of its instance, its database, its collection and of itself.
 #[derive(Debug, Clone, Default)]
@@ -66,8 +67,8 @@ pub struct Coded {
     pub res: Document,
     /// What the code added to `g.req`, next to the parts the API keeps itself.
     pub req: Document,
-    /// The hooks which run after the API, in their order.
-    pub(crate) post_hooks: Vec<Document>,
+    /// The hooks which run after the API ([`following`]).
+    pub(crate) post_hooks: PostHooks,
     /// The hooks which come before the API had their turn : the ones which come after it are known.
     pub ran: bool,
     /// Code of the account ran for the request : the request is answered whatever happens from here on.
@@ -100,6 +101,32 @@ pub struct Coded {
     pub(crate) keeps_rows: bool,
     /// The rows the code handed back : the `output` of `res` says `null` in their place.
     pub(crate) rows: Option<crate::response::Rendered>,
+}
+
+/// The hooks which run after an API, as a request has them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) enum PostHooks {
+    /// The ones which are stored for the API.
+    #[default]
+    Stored,
+    /// The ones code of the request left (`g.req.postHooks`) : none, once they had their turn.
+    Left(Vec<Document>),
+}
+
+/// The hooks which run after the API of a request, in their order : after the API the levels run the other way round, each
+/// with its hooks in their order. (Those of a custom API are the ones of all its versions.)
+pub(crate) fn following(am: &Common) -> Vec<Holder<'_>> {
+    match &am.code.post_hooks {
+        PostHooks::Left(hooks) => hooks.iter().map(Holder::changed).collect(),
+        PostHooks::Stored if am.api_category == ApiCategory::CustomApis => {
+            let versions = Holder::stored(&am.api_settings).each("versions");
+            versions.flat_map(|version| version.each("postHooks")).collect()
+        }
+        PostHooks::Stored => {
+            let levels = am.hooks.levels().into_iter().rev().flatten();
+            levels.flat_map(|level| Holder::stored(level).each("postHooks")).collect()
+        }
+    }
 }
 
 /// Keeps the query as the API has it now, for a request which leaves an entry in the logs.
@@ -175,7 +202,7 @@ pub(crate) enum Query<'a> {
 /// of code which did not ask for them.
 /// Whether hooks will run after the API of a request : they can change its answer.
 pub(super) fn after_runs(am: &Common) -> bool {
-    run_for(am) && am.code.ran && !am.code.post_hooks.is_empty()
+    run_for(am) && am.code.ran && !following(am).is_empty()
 }
 
 fn run_for(am: &Common) -> bool {
@@ -252,20 +279,11 @@ async fn run_before(
         let refused = Thrown::Errors(vec![doc! { "code": crate::consts::status::BAD_REQUEST, "message": refused }]);
         return Err(failed(am, refused, None, Slot::Absent));
     }
-    let levels = am.hooks.levels().map(|level| level.cloned());
-    let mut pre: Vec<&Bson> = Vec::new();
-    for level in levels.iter().flatten() {
-        pre.extend(of(level, "preHooks"));
-    }
-    // After the API the levels run the other way round, each with its hooks in their order.
-    let mut post: Vec<Document> = Vec::new();
-    for level in levels.iter().rev().flatten() {
-        post.extend(of(level, "postHooks").iter().filter_map(Bson::as_document).cloned());
-    }
-    am.code.post_hooks = post;
+    am.code.post_hooks = PostHooks::Stored;
     am.code.ran = true;
 
-    let codes = codes_of(am, pre.into_iter().filter_map(Bson::as_document), "pre_hook");
+    let pre = am.hooks.levels().into_iter().flatten().flat_map(|level| Holder::stored(level).each("preHooks"));
+    let codes = codes_of(am, pre, "pre_hook");
     if codes.is_empty() {
         return Ok(None);
     }
@@ -350,7 +368,7 @@ pub(crate) async fn after(
     if !run_for(am) || !am.code.ran {
         return Ok(());
     }
-    let codes = codes_of(am, am.code.post_hooks.iter(), "post_hook");
+    let codes = codes_of(am, following(am).into_iter(), "post_hook");
     if codes.is_empty() {
         return Ok(());
     }
@@ -362,7 +380,7 @@ pub(crate) async fn after(
     let ran = run_codes(app, request, am, &mut query, &codes).await;
     note_query(am, &query);
     // They had their turn : an API which comes here once more does not run them again.
-    am.code.post_hooks.clear();
+    am.code.post_hooks = PostHooks::Left(Vec::new());
     *output = am.code.res.get("output").cloned().unwrap_or(Bson::Undefined);
     if let Some(count) = am.code.res.get("totalCount").filter(|count| !matches!(count, Bson::Undefined)) {
         *total = Slot::Value(count.clone());
@@ -471,7 +489,7 @@ fn failed(am: &Common, thrown: Thrown, output: Option<Bson>, total: Slot) -> Box
 }
 
 /// The hooks of a list which run for the caller of the request, as code.
-pub(crate) fn codes_of<'a>(am: &Common, hooks: impl Iterator<Item = &'a Document>, kind: &str) -> Vec<CodeToRun> {
+pub(crate) fn codes_of<'a>(am: &Common, hooks: impl Iterator<Item = Holder<'a>>, kind: &str) -> Vec<CodeToRun> {
     let admin = am.user_id().map(|id| id_text(&id)).unwrap_or_default();
     let groups_of_caller: Vec<&str> = am
         .api_user
@@ -480,22 +498,22 @@ pub(crate) fn codes_of<'a>(am: &Common, hooks: impl Iterator<Item = &'a Document
         .map(|names| names.iter().filter_map(Bson::as_str).collect())
         .unwrap_or_default();
     hooks
-        .filter(|hook| hook.get("isActive").is_some_and(is_truthy))
+        .filter(|hook| hook.document().get("isActive").is_some_and(is_truthy))
         // A hook which names groups only runs for a caller of one of them (`isHookAllowedForApiUser`).
-        .filter(|hook| match hook.get_array("groupNames") {
+        .filter(|hook| match hook.document().get_array("groupNames") {
             Ok(names) if !names.is_empty() => {
                 names.iter().filter_map(Bson::as_str).any(|name| groups_of_caller.contains(&name))
             }
             _ => true,
         })
-        .map(|hook| {
-            let text = hook.get_str("hookCodeJS").unwrap_or_default();
+        .map(|holder| {
+            let (hook, text) = (holder.document(), holder.text("hookCodeJS").unwrap_or_default());
             CodeToRun {
                 code: Code {
                     api_category: am.api_category.name().to_owned(),
-                    code: text.to_owned(),
-                    hash: Some(crate::lean::hash_of(&admin, text)),
-                    source_map: hook.get_str("hookCodeMap").ok().map(str::to_owned),
+                    hash: Some(crate::lean::hash_of(&admin, &text)),
+                    code: text,
+                    source_map: holder.text("hookCodeMap"),
                     kind: Some(kind.to_owned()),
                     name: hook.get_str("name").ok().map(str::to_owned),
                     source_file: None,
@@ -603,10 +621,24 @@ fn sandbox_request(
             req.insert("apiUser", Bson::Undefined);
         }
     }
-    // The hooks which follow the API are part of the request : code can look at them, and change them.
+    // The hooks which follow the API are part of the request : code can look at them, and change them. The ones which are
+    // stored are the same for every request : they are kept, as who calls is.
     if am.code.ran {
-        let following: Vec<Bson> = am.code.post_hooks.iter().cloned().map(Bson::Document).collect();
-        req.insert("postHooks", following);
+        let hooks = following(am);
+        let list = || Bson::Array(hooks.iter().map(|hook| Bson::Document(hook.document().clone())).collect());
+        match &am.code.post_hooks {
+            PostHooks::Stored if !hooks.is_empty() => {
+                let of = match category {
+                    ApiCategory::CustomApis => [Some(&am.api_settings), None, None, None],
+                    _ => am.hooks.levels(),
+                };
+                req.insert("postHooks", Bson::Null);
+                kept.push(stored_code::part_of(of, || am_sandbox::Kept::new("postHooks", list())));
+            }
+            _ => {
+                req.insert("postHooks", list());
+            }
+        }
     }
     req.insert("stopExecutionOnReturn", true);
     (req, kept)
@@ -742,11 +774,11 @@ fn take_back(
             }
         }
     }
+    // (Kept ones which no code changed are no list here : they are what they were.)
     if let Some(Bson::Array(following)) = following {
-        am.code.post_hooks = following
-            .into_iter()
-            .filter_map(|hook| if let Bson::Document(hook) = hook { Some(hook) } else { None })
-            .collect();
+        let hooks =
+            following.into_iter().filter_map(|hook| if let Bson::Document(hook) = hook { Some(hook) } else { None });
+        am.code.post_hooks = PostHooks::Left(hooks.collect());
     }
     am.code.req = req;
 }
@@ -811,7 +843,7 @@ mod tests {
             am.auth = doc! { "_id": "of a visitor" };
             am.code.req = doc! { "first": 1, "stopExecutionOnReturn": true, "last": 2 };
             am.code.ran = true;
-            am.code.post_hooks = vec![doc! { "name": "after" }];
+            am.code.post_hooks = PostHooks::Left(vec![doc! { "name": "after" }]);
             let mut request = ApiRequest {
                 method: "POST".to_owned(),
                 url: "/api/custom-api/shop/orders?a=1".to_owned(),
@@ -854,7 +886,7 @@ mod tests {
             assert_eq!(request.params, doc! { "id": "8" });
             assert_eq!(am.base_params, doc! { "apiPath": "shop", "id": "8" });
             assert_eq!(am.auth, doc! { "_id": "of another one" });
-            assert_eq!(am.code.post_hooks, [doc! { "name": "another" }]);
+            assert_eq!(am.code.post_hooks, PostHooks::Left(vec![doc! { "name": "another" }]));
             assert_eq!(names(&am.code.req), stays, "{category:?}");
 
             // The next code finds it, and a part which must be an object is what it was before code left something else there.
@@ -872,9 +904,81 @@ mod tests {
             assert_eq!(request.headers, doc! { "x-one": "2" });
             assert_eq!(am.base_params, doc! { "apiPath": "shop", "id": "8" });
             assert_eq!(am.auth, doc! { "_id": "of another one" });
-            assert_eq!(am.code.post_hooks, [doc! { "name": "another" }]);
+            assert_eq!(am.code.post_hooks, PostHooks::Left(vec![doc! { "name": "another" }]));
             assert_eq!(names(&am.code.req), stays, "{category:?} : after the second code");
         }
+    }
+
+    /// The hooks which follow an API are told to its code and are run as they are stored, without a copy for each request.
+    /// The ones code left in their place are run once it changed them.
+    #[test]
+    fn the_hooks_which_follow_an_api_are_kept_until_code_changes_them() {
+        let hook = |name: &str| bson::bson!({ "name": name, "isActive": true, "hookCodeJS": format!("// {name}") });
+        let level = |name: &str| Some(hooks(vec![hook("before")], vec![hook(name), Bson::Null]));
+        let tables = |category: ApiCategory| {
+            let mut am = Common::of_account(Arc::new(doc! { "_id": bson::oid::ObjectId::from_bytes([7; 12]) }));
+            am.api_category = category;
+            am.code.ran = true;
+            am
+        };
+        let mut of_a_table = tables(ApiCategory::Instances);
+        of_a_table.hooks =
+            Hooks { instance: level("instance"), database: level("database"), api: level("api"), ..Hooks::default() };
+        let mut of_the_system = tables(ApiCategory::SystemApis);
+        of_the_system.hooks = Hooks { api: level("api"), ..Hooks::default() };
+        // (A custom API : the hooks of all its versions, whether they are in use or not.)
+        let mut custom = tables(ApiCategory::CustomApis);
+        custom.api_settings = Arc::new(doc! { "versions": [
+            { "isActive": true, "preHooks": [hook("before")], "postHooks": [hook("one")] },
+            { "isActive": false, "postHooks": [hook("two")] },
+        ] });
+        let names = |am: &Common| -> Vec<String> {
+            following(am).iter().map(|hook| hook.document().get_str("name").unwrap_or_default().to_owned()).collect()
+        };
+        for (mut am, stored) in
+            [(of_a_table, &["api", "database", "instance"][..]), (of_the_system, &["api"]), (custom, &["one", "two"])]
+        {
+            let what = am.api_category;
+            assert_eq!(names(&am), stored, "{what:?}");
+            let mut request = ApiRequest::default();
+            let mut told = |am: &mut Common| {
+                let (req, kept) = sandbox_request(String::new(), &mut request, am, &mut Query::Sent);
+                (req, kept.into_iter().find(|part| part.name == "postHooks"))
+            };
+            // Told to the code from what is kept of them : the value, and the JSON a run is sent.
+            let (req, part) = told(&mut am);
+            let part = part.expect("kept");
+            let list = Bson::Array(stored.iter().map(|name| hook(name)).collect());
+            assert_eq!((req.get("postHooks"), &*part.value), (Some(&Bson::Null), &list), "{what:?}");
+            assert_eq!(*part.plain, am_value::json::to_string(&list), "{what:?}");
+            // Code which left them alone : the next code is told the very same, and they are run from their documents.
+            take_back(&mut ApiRequest::default(), &mut am, &mut Query::Sent, req, Vec::new());
+            assert_eq!(am.code.post_hooks, PostHooks::Stored, "{what:?}");
+            assert!(told(&mut am).1.is_some_and(|again| Arc::ptr_eq(&again.plain, &part.plain)), "{what:?}");
+            let codes = |am: &Common| codes_of(am, following(am).into_iter(), "post_hook");
+            let (first, again) = (codes(&am), codes(&am));
+            assert_eq!(first.iter().map(|code| &*code.code.code).collect::<Vec<_>>(), {
+                stored.iter().map(|name| format!("// {name}")).collect::<Vec<_>>()
+            });
+            assert!(first.iter().zip(&again).all(|(first, again)| again.code.code.is(&first.code.code)), "{what:?}");
+            // Code which changed them : what it left is told, and run.
+            let left = vec![hook("another"), Bson::Null, hook("more")];
+            let (mut req, _) = told(&mut am);
+            req.insert("postHooks", left);
+            take_back(&mut ApiRequest::default(), &mut am, &mut Query::Sent, req, Vec::new());
+            assert_eq!(names(&am), ["another", "more"], "{what:?}");
+            assert_eq!(codes(&am).iter().map(|code| &*code.code.code).collect::<Vec<_>>(), ["// another", "// more"]);
+            let (req, part) = told(&mut am);
+            assert_eq!(req.get("postHooks"), Some(&bson::bson!([hook("another"), hook("more")])), "{what:?}");
+            assert!(part.is_none(), "{what:?}");
+            // The next request finds the stored ones.
+            am.code.post_hooks = PostHooks::Stored;
+            assert_eq!(names(&am), stored, "{what:?}");
+        }
+        // An API nothing follows is told so.
+        let mut alone = tables(ApiCategory::CustomApis);
+        let (req, kept) = sandbox_request(String::new(), &mut ApiRequest::default(), &mut alone, &mut Query::Sent);
+        assert_eq!((req.get("postHooks"), kept.len()), (Some(&Bson::Array(Vec::new())), 0));
     }
 
     #[test]

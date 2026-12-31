@@ -100,7 +100,7 @@ fn job(text: &str, body: Bson) -> Job {
     Job {
         admin: ADMIN.to_owned(),
         admin_path: "test".to_owned(),
-        codes: vec![Code { api_category: "INSTANCES".to_owned(), code: text.to_owned(), ..Code::default() }],
+        codes: vec![Code { api_category: "INSTANCES".to_owned(), code: text.into(), ..Code::default() }],
         req: doc! { "body": body },
         res: doc! { "errors": [] },
         classes: None,
@@ -1470,6 +1470,21 @@ async fn code_runs_in_a_container_of_its_own() {
     };
     let sandbox = Sandbox::start(&host, &start).await.expect("a sandbox");
     assert_eq!(host.names(&name).await, std::slice::from_ref(&name));
+    // What Docker made of it : a container with every rule, which shares nothing of the machine, which nobody but this server
+    // starts again, and which goes before a database when the machine has no memory left.
+    let (status, about) =
+        docker.api(http::Method::GET, &format!("/containers/{name}/json"), None).await.expect("Docker answers");
+    let Ok(Bson::Document(about)) = am_value::json::parse(&String::from_utf8_lossy(&about)) else {
+        panic!("Docker answered {status}")
+    };
+    let config = about.get_document("HostConfig").expect("its config");
+    assert_eq!(config.get_bool("Privileged").ok(), Some(false));
+    assert_eq!((config.get_str("NetworkMode").ok(), config.get_str("PidMode").ok()), (Some("bridge"), Some("")));
+    let restarts = config.get_document("RestartPolicy").ok().and_then(|policy| policy.get_str("Name").ok());
+    assert_eq!(restarts, Some("no"));
+    assert_eq!(config.get("OomScoreAdj").and_then(am_value::js::value::as_number), Some(700.0));
+    let said = format!("{config:?}");
+    assert!(said.contains("no-new-privileges") && !said.contains("SYS_PTRACE"), "{said}");
     // Only who started the sandbox opens runners in it.
     let stranger = docker::connect(("127.0.0.1", sandbox.port), "node", None, PATIENCE, None).await;
     assert!(matches!(stranger, Err(Error::Start(_))), "{stranger:?}");

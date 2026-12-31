@@ -630,8 +630,8 @@ async fn run_in_sandbox(
     let code = CodeToRun {
         code: am_sandbox::Code {
             api_category: CATEGORY.to_owned(),
-            code: test_case.get_str("testCaseCodeJS").unwrap_or_default().to_owned(),
-            source_map: test_case.get_str("testCaseCodeMap").ok().filter(|map| !map.is_empty()).map(str::to_owned),
+            code: test_case.get_str("testCaseCodeJS").unwrap_or_default().into(),
+            source_map: test_case.get_str("testCaseCodeMap").ok().filter(|map| !map.is_empty()).map(Into::into),
             name: test_case.get("name").map(to_text),
             ..am_sandbox::Code::default()
         },
@@ -660,7 +660,7 @@ async fn end_coverage_in_sandbox(app: &Arc<App>, user: &Document, run_id: &str, 
     let code = CodeToRun {
         code: am_sandbox::Code {
             api_category: CATEGORY.to_owned(),
-            code: coverage::COVERAGE_END_CODE.to_owned(),
+            code: coverage::COVERAGE_END_CODE.into(),
             name: Some("coverage end".to_owned()),
             ..am_sandbox::Code::default()
         },

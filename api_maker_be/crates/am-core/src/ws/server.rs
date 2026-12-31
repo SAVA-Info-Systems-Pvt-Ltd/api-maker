@@ -2618,9 +2618,9 @@ async fn can_connect(
     let run = crate::code::CodeToRun {
         code: am_sandbox::Code {
             api_category: category.to_owned(),
-            code: text.clone(),
             hash: Some(hash.unwrap_or_else(|| crate::code::hash_code(&format!("{user_text}{text}")))),
-            source_map: ws_event.get_str("canUserConnectViaWSCodeMap").ok().map(str::to_owned),
+            code: text.into(),
+            source_map: ws_event.get_str("canUserConnectViaWSCodeMap").ok().map(Into::into),
             kind: None,
             name: None,
             source_file: None,

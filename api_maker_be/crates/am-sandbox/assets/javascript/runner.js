@@ -49,6 +49,9 @@ const MAX_DEPTH = 200;
 // itself has to say goes to the error output.
 const out = process.stdout;
 const writeFrame = out.write.bind(out);
+/** The descriptors of the pipe to the backend. */
+const INPUT = 0;
+const OUTPUT = 1;
 const writeError = process.stderr.write.bind(process.stderr);
 /** The agent of this runner, when its image has one (see the end of this file). */
 let agent = null;
@@ -92,24 +95,42 @@ function send(message) {
 /** The messages for the backend which wait to be written : everything which is said in one turn goes out in one write. */
 let waiting = [];
 
+/**
+ * Whether the pipe is written to with a call of the system instead of the stream of Node.js, whose work for a small answer
+ * is as much as all the rest of a run. Bun and Deno keep their streams.
+ */
+const WRITES_AT_ONCE = !process.versions.bun && !process.versions.deno;
+/** How long the rooms are which frames are written in, and read into : all but the ones with a large body fit. */
+const ROOM_LENGTH = 64 * 1024;
+/** Where the frames of a turn are put together, when they fit : the system has copied them once it took them. */
+const ROOM = WRITES_AT_ONCE ? Buffer.allocUnsafeSlow(ROOM_LENGTH) : null;
+
 function writeWaiting() {
     if (!waiting.length) return;
     const texts = waiting;
     waiting = [];
-    let total = 0;
-    const lengths = new Array(texts.length);
-    for (let i = 0; i < texts.length; i++) {
-        lengths[i] = Buffer.byteLength(texts[i], 'utf8');
-        total += 4 + lengths[i];
-    }
-    const frames = Buffer.allocUnsafe(total);
+    // A letter takes three bytes at the most.
+    let most = 0;
+    for (let i = 0; i < texts.length; i++) most += 4 + 3 * texts[i].length;
+    const frames = ROOM !== null && most <= ROOM.length ? ROOM : Buffer.allocUnsafe(texts.reduce((sum, text) => sum + 4 + Buffer.byteLength(text, 'utf8'), 0));
     let at = 0;
     for (let i = 0; i < texts.length; i++) {
-        frames.writeUInt32BE(lengths[i], at);
-        frames.write(texts[i], at + 4, lengths[i], 'utf8');
-        at += 4 + lengths[i];
+        const length = frames.write(texts[i], at + 4, 'utf8');
+        frames.writeUInt32BE(length, at);
+        at += 4 + length;
     }
-    writeFrame(frames);
+    let written = 0;
+    // What the stream still holds goes first.
+    if (WRITES_AT_ONCE && out.writableLength === 0) {
+        try {
+            written = fs.writeSync(OUTPUT, frames, 0, at);
+        } catch (e) {
+            // The pipe is full : the stream waits until the backend read some of it, and it says when the backend is gone.
+        }
+        if (written === at) return;
+    }
+    const rest = frames.subarray(written, at);
+    writeFrame(frames === ROOM ? Buffer.from(rest) : rest);
 }
 
 /** A message for the backend which is JSON already. */
@@ -1527,52 +1548,123 @@ const CACHE_NAMES = CACHE_METHODS.map(name => ({ name, call: `cache.${name}` }))
 const rowCallbacks = new Map();
 let rowCallbackSequence = 0;
 
-function sysOf(context, admin) {
-    // Inside a test case (or a custom API it runs) its mocks answer first.
-    const mocked = (name, args) => {
-        const testCase = context.req && context.req.testCase;
-        if (!testCase) return undefined;
-        const apiId = resolveMockMethod(name);
-        return apiId ? mockedAnswer(apiId, mockArgsOf(name, args), testCase) : undefined;
-    };
-    const method = name => async (...args) => {
-        // A lock is given back by its token : the lock getLock answered is sent as its token.
-        if (name === 'system.releaseLock' && args[0] && typeof args[0] === 'object') args[0] = args[0].token;
-        // What a mock which is a function gives is the answer, a promise as it is (`sgApiHit`). A call which asks for
-        // the whole answer gets the mocked one whole : its data, or the errors of a mock which fails it.
-        const answer = mocked(name, args);
-        if (typeof answer !== 'undefined') return fullAskedOf(name, args) ? fullMockedAnswer(answer) : answer;
-        return callBackend(context, name, args);
-    };
-    // The function stays here : the backend is told a name for it, and sends the rows for that name.
-    const streamMethod = name => async (query, callback) => {
-        const answer = await mocked(name, [query, callback]);
-        if (typeof answer !== 'undefined') {
-            if (Array.isArray(answer)) for (const item of answer) await callback(item);
-            return;
-        }
-        const to = ++rowCallbackSequence;
-        rowCallbacks.set(to, callback);
-        try {
-            await callBackend(context, name, [query, { $rows: to }]);
-        } finally {
-            rowCallbacks.delete(to);
-        }
-    };
-    const db = { gen: {} };
-    for (const names of DB_NAMES) {
-        db[names.name] = method(names.call);
-        db.gen[names.gen] = method(names.genCall);
+/** A method of `g.sys` by the name the backend knows its calls by. */
+const methodOf = (context, name) => async (...args) => {
+    // A lock is given back by its token : the lock getLock answered is sent as its token.
+    if (name === 'system.releaseLock' && args[0] && typeof args[0] === 'object') args[0] = args[0].token;
+    // What a mock which is a function gives is the answer, a promise as it is (`sgApiHit`). A call which asks for
+    // the whole answer gets the mocked one whole : its data, or the errors of a mock which fails it.
+    const answer = mockedOf(context, name, args);
+    if (typeof answer !== 'undefined') return fullAskedOf(name, args) ? fullMockedAnswer(answer) : answer;
+    return callBackend(context, name, args);
+};
+
+/** Inside a test case (or a custom API it runs) its mocks answer first. */
+function mockedOf(context, name, args) {
+    const testCase = context.req && context.req.testCase;
+    if (!testCase) return undefined;
+    const apiId = resolveMockMethod(name);
+    return apiId ? mockedAnswer(apiId, mockArgsOf(name, args), testCase) : undefined;
+}
+
+/** A method which hands rows to a function : it stays here, the backend is told a name for it, and sends the rows for that name. */
+const streamMethodOf = (context, name) => async (query, callback) => {
+    const answer = await mockedOf(context, name, [query, callback]);
+    if (typeof answer !== 'undefined') {
+        if (Array.isArray(answer)) for (const item of answer) await callback(item);
+        return;
     }
-    for (const names of STREAM_NAMES) {
-        db[names.name] = streamMethod(names.call);
-        db.gen[names.gen] = streamMethod(names.genCall);
+    const to = ++rowCallbackSequence;
+    rowCallbacks.set(to, callback);
+    try {
+        await callBackend(context, name, [query, { $rows: to }]);
+    } finally {
+        rowCallbacks.delete(to);
     }
-    const system = {};
-    for (const names of SYSTEM_NAMES) system[names.name] = method(names.call);
-    const cache = {};
-    for (const names of CACHE_NAMES) cache[names.name] = method(names.call);
-    return { db, system, cache, test: testOf(context, admin) };
+};
+
+/**
+ * An object whose methods are made when the code asks for them : `g.sys` has some dozens of them, most code calls one or two,
+ * and making all of them was a sixth of the work of a small run. `names` : each with the name the code calls it by (`key`) and
+ * what makes it (`make`, given the run). A method is the same function each time it is asked for. Whoever looks at the object
+ * as a whole (copies it, lists its names, puts something in the place of a method) finds every one of them, in their order, as
+ * if they had been made at once.
+ */
+function madeWhenAsked(names) {
+    const makers = new Map(names.map(({ key, make }) => [key, make]));
+    class Methods {
+        #context;
+        #isWhole = false;
+
+        constructor(context) {
+            this.#context = context;
+        }
+
+        /** The method of a name which was not asked for yet. */
+        static one(methods, key) {
+            const make = methods.#isWhole ? undefined : makers.get(key);
+            return make === undefined ? undefined : (methods[key] = make(methods.#context));
+        }
+
+        /** The object with every method. */
+        static whole(methods) {
+            if (!methods.#isWhole) {
+                for (const [key, make] of makers) {
+                    const method = methods[key] === undefined ? make(methods.#context) : methods[key];
+                    delete methods[key];
+                    methods[key] = method;
+                }
+                methods.#isWhole = true;
+            }
+            return methods;
+        }
+
+        /** What prints an object (`console.log`) goes past `looks` to what is behind them : every method is there first. */
+        [Symbol.for('nodejs.util.inspect.custom')]() {
+            Reflect.ownKeys(this);
+            return this;
+        }
+    }
+    // Whoever asks what it is hears that it is a plain object, as it was when its methods were made at once.
+    Object.defineProperty(Methods.prototype, 'constructor', { value: Object });
+    const looks = {
+        get(methods, key) {
+            const method = methods[key];
+            return method === undefined ? Methods.one(methods, key) : method;
+        },
+        has: (methods, key) => Reflect.has(Methods.whole(methods), key),
+        ownKeys: methods => Reflect.ownKeys(Methods.whole(methods)),
+        getOwnPropertyDescriptor: (methods, key) => Reflect.getOwnPropertyDescriptor(Methods.whole(methods), key),
+        defineProperty: (methods, key, value) => Reflect.defineProperty(Methods.whole(methods), key, value),
+        deleteProperty: (methods, key) => Reflect.deleteProperty(Methods.whole(methods), key),
+        getPrototypeOf(methods) {
+            const prototype = Reflect.getPrototypeOf(methods);
+            return prototype === Methods.prototype ? Object.prototype : prototype;
+        },
+        // Nothing can be made in it any more, and it has to be in truth what it says it is (`Object.freeze`).
+        preventExtensions(methods) {
+            Methods.whole(methods);
+            return Reflect.setPrototypeOf(methods, looks.getPrototypeOf(methods)) && Reflect.preventExtensions(methods);
+        },
+    };
+    return context => new Proxy(new Methods(context), looks);
+}
+
+const genOf = madeWhenAsked([
+    ...DB_NAMES.map(names => ({ key: names.gen, make: context => methodOf(context, names.genCall) })),
+    ...STREAM_NAMES.map(names => ({ key: names.gen, make: context => streamMethodOf(context, names.genCall) })),
+]);
+const dbOf = madeWhenAsked([
+    { key: 'gen', make: genOf },
+    ...DB_NAMES.map(names => ({ key: names.name, make: context => methodOf(context, names.call) })),
+    ...STREAM_NAMES.map(names => ({ key: names.name, make: context => streamMethodOf(context, names.call) })),
+]);
+const systemOf = madeWhenAsked(SYSTEM_NAMES.map(names => ({ key: names.name, make: context => methodOf(context, names.call) })));
+const cacheOf = madeWhenAsked(CACHE_NAMES.map(names => ({ key: names.name, make: context => methodOf(context, names.call) })));
+const testsOf = madeWhenAsked(Object.keys(testOf({}, '')).map(name => ({ key: name, make: context => testOf(context, context.admin)[name] })));
+
+function sysOf(context) {
+    return { db: dbOf(context), system: systemOf(context), cache: cacheOf(context), test: testsOf(context) };
 }
 
 function loggerOf(res) {
@@ -1629,8 +1721,8 @@ function globalOf(context) {
     }
     // `g` is one plain object, the same kind for every run : the engine compiles the code of an account for the
     // objects it sees. (`g.sys` made only when the code reads it was tried, with functions which read and set it :
-    // every run was slower, the ones which never read it too.)
-    return { req, res, logger: context.quiet ? quietLogger() : loggerOf(res), sys: sysOf(context, context.admin), shared: sharedSpace };
+    // every run was slower, the ones which never read it too. What is made when it is read are its methods.)
+    return { req, res, logger: context.quiet ? quietLogger() : loggerOf(res), sys: sysOf(context), shared: sharedSpace };
 }
 
 function lowerCaseKeys(object) {
@@ -1790,6 +1882,8 @@ const LAZY_FROM = 64;
 const NEVER_LAZY = new Set(['params']);
 /** A part nobody read or set yet. */
 const UNREAD = Symbol('am.unread');
+/** A part which has to be written out again to see whether the code changed it. */
+const WRITTEN_OUT = Symbol('am.written-out');
 /** What reads and sets a part of that name which was not read yet : the same for every request, by name. */
 const lazyParts = new Map();
 
@@ -1842,8 +1936,42 @@ function slotBefore(before, key, at) {
 /** The text a part of a request came as, in a run in parts. */
 function textBefore(before, slot) {
     let text = before.texts[slot];
-    if (text === undefined) text = before.texts[slot] = before.bytes.toString('utf8', before.from[slot], before.to[slot]);
+    if (text === undefined) text = before.texts[slot] = sliceOf(before, before.from[slot], before.to[slot]);
     return text;
+}
+
+/** A piece of the frame of a run in parts, by its place : of its text, else of its bytes ([`messageOf`]). */
+function sliceOf(frame, from, to) {
+    return frame.text === undefined ? frame.bytes.toString('utf8', from, to) : frame.text.slice(from, to);
+}
+
+/** What a part which is `true`, `false`, `null`, `{}` or `[]` is : most parts of most requests, and nothing has to be read. */
+function plainly(text) {
+    switch (text) {
+        case 'true':
+            return true;
+        case 'false':
+            return false;
+        case 'null':
+            return null;
+        case '{}':
+            return {};
+        case '[]':
+            return [];
+        default:
+            return undefined;
+    }
+}
+
+/** Whether a part which was read when the run began is sure to be what it was, without writing it out again. */
+function isAsItWas(value, was) {
+    if (value !== was) return false;
+    if (typeof value !== 'object' || value === null) return true;
+    // One which says itself what it is as JSON (a date) can have become another one, with no key which tells.
+    if (typeof value.toJSON === 'function') return false;
+    // The very object, which was empty when it came, is empty still.
+    for (const _ in value) return false;
+    return !Array.isArray(value) || value.length === 0;
 }
 
 /**
@@ -1908,12 +2036,12 @@ async function run(message, peer) {
             // A run in parts : each part of the request is read by itself, and its text is kept. When the code is
             // done a part is held against its own text : nothing is written twice, or read again, to find out what
             // the code changed.
-            const { parts, bytes } = message;
+            const { parts } = message;
             let at = message.at;
             req = {};
             const count = parts.length >> 1;
             // What is known of each part : its name, where its text is, and the text once it was read.
-            before = { names: new Array(count), from: new Array(count), to: new Array(count), texts: new Array(count), values: new Array(count), bytes, plain: message.plain === true, unread: 0, req };
+            before = { names: new Array(count), from: new Array(count), to: new Array(count), texts: new Array(count), values: new Array(count), came: new Array(count), text: message.text, bytes: message.bytes, plain: message.plain === true, unread: 0, req };
             for (let slot = 0; slot < count; slot++) {
                 const name = parts[2 * slot];
                 const end = at + parts[2 * slot + 1];
@@ -1922,15 +2050,20 @@ async function run(message, peer) {
                 before.to[slot] = end;
                 // A long object or list is read when the code reads it : most code never looks at the headers of its
                 // request, or at who calls. Anything else is read at once.
-                const first = bytes[at];
+                const first = message.text === undefined ? message.bytes[at] : message.text.charCodeAt(at);
                 if (end - at >= LAZY_FROM && (first === 0x7b || first === 0x5b) && !NEVER_LAZY.has(name)) {
                     Object.defineProperty(req, name, lazyPartOf(name));
                     before.values[slot] = UNREAD;
+                    before.came[slot] = WRITTEN_OUT;
                     before.unread += 1;
                 } else {
-                    const text = bytes.toString('utf8', at, end);
+                    const text = sliceOf(message, at, end);
                     before.texts[slot] = text;
-                    req[name] = before.plain ? JSON.parse(text) : dec(JSON.parse(text));
+                    let value = end - at <= 5 ? plainly(text) : undefined;
+                    if (value === undefined) value = before.plain ? JSON.parse(text) : dec(JSON.parse(text));
+                    // What is empty or no object can be held against itself when the code is done : the others are written out.
+                    before.came[slot] = isAsItWas(value, value) ? value : WRITTEN_OUT;
+                    req[name] = value;
                 }
                 at = end;
             }
@@ -1944,7 +2077,7 @@ async function run(message, peer) {
             }
             // What the API made, for the hooks which follow it : read when the code reads it. A hook which leaves it
             // alone never reads it, and it is not written back.
-            if (message.output !== undefined) lazyOutput = lazyOutputOf(res, bytes.toString('utf8', at, at + message.output), message.plain);
+            if (message.output !== undefined) lazyOutput = lazyOutputOf(res, sliceOf(message, at, at + message.output), message.plain);
         } else {
             req = (message.plain ? message.req : dec(message.req)) || {};
             // Only what the code changed of the request goes back. A plain request is written once as it came : most
@@ -1990,7 +2123,9 @@ async function run(message, peer) {
                     const slot = slotBefore(before, key, i);
                     // A part nobody read is what it was.
                     if (slot >= 0 && isUnread(req, before, key, slot)) continue;
-                    const now = JSON.stringify(req[key]);
+                    const value = req[key];
+                    if (slot >= 0 && isAsItWas(value, before.came[slot])) continue;
+                    const now = JSON.stringify(value);
                     if (now === undefined) continue;
                     const was = slot < 0 ? undefined : textBefore(before, slot);
                     if (was === now || (was !== undefined && JSON.stringify(JSON.parse(was)) === now)) continue;
@@ -2019,7 +2154,10 @@ async function run(message, peer) {
             for (let i = 0; i < keys.length; i++) {
                 const key = keys[i];
                 // A part nobody read is what it was.
-                if (inParts && isUnread(req, before, key, slotBefore(before, key, i))) continue;
+                if (inParts) {
+                    const slot = slotBefore(before, key, i);
+                    if (isUnread(req, before, key, slot) || (slot >= 0 && isAsItWas(req[key], before.came[slot]))) continue;
+                }
                 const now = enc(req[key]);
                 if (inParts) {
                     const written = JSON.stringify(now);
@@ -2049,7 +2187,7 @@ async function run(message, peer) {
         if (message.plain) answerText = JSON.stringify(left);
         else answer = enc(left);
     }
-    if (message.plain) peer.sendText(`{"t":"done","id":${JSON.stringify(message.id)},"req":${changedText},"res":${answerText},"plain":true}`);
+    if (message.plain) peer.sendText(`{"t":"done","id":${message.id},"req":${changedText},"res":${answerText},"plain":true}`);
     else peer.send({ t: 'done', id: message.id, req: changed, res: answer, plain: false });
 }
 
@@ -2333,15 +2471,31 @@ function attachAgent() {
 
 /**
  * The message of a frame : JSON, or a run in parts (`=`, the length of its head as eight hex digits, the head, then
- * the texts of the parts). The parts of such a run are read where they are, when the run starts : `bytes`, `at`.
+ * the texts of the parts). The parts of such a run are read where they are, when the run starts : in the text of the whole
+ * frame (`text`, `at`), which is made once, when every letter of it is one byte ; else in its bytes (`bytes`, `at`), for the
+ * lengths of the parts count bytes. A frame which is longer than the room (a large body) is read in its bytes too : its text
+ * beside the ones of its parts would be most of what the run takes of the memory.
  */
 function messageOf(bytes, from, to) {
     try {
-        if (bytes[from] !== 0x3d) return JSON.parse(bytes.toString('utf8', from, to));
-        const headEnd = from + 9 + parseInt(bytes.toString('latin1', from + 1, from + 9), 16);
-        const message = JSON.parse(bytes.toString('utf8', from + 9, headEnd));
-        message.bytes = bytes;
-        message.at = headEnd;
+        const isLong = to - from > ROOM_LENGTH;
+        if (!isLong || bytes[from] !== 0x3d) {
+            const text = bytes.toString('utf8', from, to);
+            if (text.charCodeAt(0) !== 0x3d) return JSON.parse(text);
+            if (text.length === to - from) {
+                const headLength = parseInt(text.slice(1, 9), 16);
+                const message = JSON.parse(text.slice(9, 9 + headLength));
+                message.text = text;
+                message.at = 9 + headLength;
+                return message;
+            }
+        }
+        // The room the frame was read into is read into again : it keeps bytes of its own. (A longer one never was in it.)
+        const own = isLong ? bytes.subarray(from, to) : Buffer.from(bytes.subarray(from, to));
+        const headLength = parseInt(own.toString('latin1', 1, 9), 16);
+        const message = JSON.parse(own.toString('utf8', 9, 9 + headLength));
+        message.bytes = own;
+        message.at = 9 + headLength;
         return message;
     } catch (e) {
         writeError(`[runner] a frame which is no JSON : ${e.message}\n`);
@@ -2394,38 +2548,85 @@ process.on('uncaughtException', error => writeError(`[runner] uncaught exception
 
 agent = loadAgent();
 
-// A runner with an agent never reads its input : the agent does, from the first frame on.
-if (!attachAgent()) {
+/**
+ * What reads the frames of the pipe as they arrive : `hear` is given each piece of the input, whose bytes are its own only
+ * while it is called.
+ */
+function frameReader() {
     // What arrived and is not read yet : `buffered`, then the pieces which came after it. The pieces are joined to it
     // once the frame which waits is all there (`wanted` bytes, its length and itself) : a frame of hundreds of MiB (a
     // large body) arrives in thousands of pieces, and joining at each of them would copy what came so far each time.
-    let buffered = Buffer.alloc(0);
+    let buffered = null;
     let pieces = [];
     let arrived = 0;
     let wanted = 0;
-    process.stdin.on('data', chunk => {
-        pieces.push(chunk);
-        arrived += chunk.length;
-        if (arrived < wanted) return;
-        buffered = buffered.length === 0 && pieces.length === 1 ? chunk : Buffer.concat([buffered, ...pieces], arrived);
-        pieces = [];
+    return chunk => {
+        let bytes = chunk;
+        if (arrived > 0) {
+            pieces.push(Buffer.from(chunk));
+            arrived += chunk.length;
+            if (arrived < wanted) return;
+            bytes = Buffer.concat(buffered === null ? pieces : [buffered, ...pieces], arrived);
+            buffered = null;
+            pieces = [];
+        }
         wanted = 0;
         let at = 0;
         for (;;) {
-            if (buffered.length - at < 4) break;
-            const length = buffered.readUInt32BE(at);
-            if (buffered.length - at < 4 + length) {
+            if (bytes.length - at < 4) break;
+            const length = bytes.readUInt32BE(at);
+            if (bytes.length - at < 4 + length) {
                 wanted = 4 + length;
                 break;
             }
-            const message = messageOf(buffered, at + 4, at + 4 + length);
+            const message = messageOf(bytes, at + 4, at + 4 + length);
             at += 4 + length;
             if (message !== undefined) receive(message, toBackend);
         }
-        // (A run in parts reads its texts where they are in the frame : `buffered` is never written to, only replaced.)
-        if (at !== 0) buffered = buffered.subarray(at);
-        arrived = buffered.length;
-    });
-    // The backend is gone : nothing is left to do.
-    process.stdin.on('end', () => process.exit(0));
+        arrived = bytes.length - at;
+        if (arrived > 0) buffered = Buffer.from(bytes.subarray(at));
+    };
+}
+
+/**
+ * Reads the pipe with a socket of its own, into one room again and again : the stream of Node.js (`process.stdin`) makes a
+ * buffer for each read, and its own work for a small frame is more than reading the frame. `false` for what is no socket and
+ * no pipe, and for a runtime which has no such thing : the stream reads it then.
+ */
+function readsWithSocket(hear) {
+    if (!WRITES_AT_ONCE) return false;
+    try {
+        const net = require('node:net');
+        const room = Buffer.allocUnsafeSlow(ROOM_LENGTH);
+        const input = new net.Socket({
+            fd: INPUT,
+            readable: true,
+            writable: false,
+            onread: {
+                buffer: room,
+                callback(size, buffer) {
+                    hear(buffer.subarray(0, size));
+                    return true;
+                },
+            },
+        });
+        // The backend is gone : nothing is left to do.
+        input.on('end', () => process.exit(0));
+        input.on('close', () => process.exit(0));
+        input.on('error', () => process.exit(0));
+        input.resume();
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// A runner with an agent never reads its input : the agent does, from the first frame on.
+if (!attachAgent()) {
+    const hear = frameReader();
+    if (!readsWithSocket(hear)) {
+        process.stdin.on('data', hear);
+        // The backend is gone : nothing is left to do.
+        process.stdin.on('end', () => process.exit(0));
+    }
 }

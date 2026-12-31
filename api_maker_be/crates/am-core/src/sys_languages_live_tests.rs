@@ -252,7 +252,7 @@ async fn check(language: &str) {
         admin_path: installation.api_path.clone(),
         codes: vec![Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: code_of(language, &database, &key),
+            code: code_of(language, &database, &key).into(),
             name: Some(format!("g of {language}")),
             ..Code::default()
         }],

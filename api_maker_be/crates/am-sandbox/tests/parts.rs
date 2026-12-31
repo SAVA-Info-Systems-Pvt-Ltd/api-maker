@@ -694,7 +694,11 @@ async fn run_case(
                 .job
                 .codes
                 .iter()
-                .map(|code| Code { code: program.text.clone(), hash: Some(program.hash.clone()), ..code.clone() })
+                .map(|code| Code {
+                    code: program.text.as_str().into(),
+                    hash: Some(program.hash.clone()),
+                    ..code.clone()
+                })
                 .collect();
             Job { plain, codes, ..run.job.clone() }
         })

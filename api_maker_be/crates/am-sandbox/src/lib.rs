@@ -99,6 +99,7 @@ pub mod resources;
 mod runtime;
 mod sandbox;
 pub mod sandboxes;
+mod text;
 pub mod through;
 pub mod usage;
 pub mod value;
@@ -125,6 +126,7 @@ pub use sandboxes::{
     Account, Agents, Brief, Config, Decision, Fresh, Inside, Output, Place, RanBy, Reached, SandboxInfo, Sandboxes,
     Starting, Taking, decide,
 };
+pub use text::Text;
 
 /// The version of the frames. A runner of another version is not used.
 pub const VERSION: i64 = 1;
@@ -135,11 +137,11 @@ pub struct Code {
     /// The category of the API it belongs to.
     pub api_category: String,
     /// The code, as its runner takes it : compiled JavaScript for what was written in TypeScript.
-    pub code: String,
+    pub code: Text,
     /// The hash of the code : what was compiled for it is kept. Absent for code which is being tried out.
     pub hash: Option<String>,
     /// The source map of the code : the lines of an error are the ones of the source then.
-    pub source_map: Option<String>,
+    pub source_map: Option<Text>,
     /// `pre_hook` or `post_hook`, and the name of the hook : named in the first line of an error.
     pub kind: Option<String>,
     #[allow(missing_docs, reason = "see kind")]

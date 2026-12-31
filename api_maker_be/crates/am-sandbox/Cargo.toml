@@ -35,5 +35,8 @@ uuid = { workspace = true }
 [build-dependencies]
 am-packed = { workspace = true, features = ["build"] }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [lints]
 workspace = true

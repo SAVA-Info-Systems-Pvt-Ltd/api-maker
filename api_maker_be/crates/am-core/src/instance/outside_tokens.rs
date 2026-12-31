@@ -613,14 +613,14 @@ async fn azure(token: &str, provider: &Document, no_keys: &mut bool) -> Outcome<
 /// A token checked by the code of its provider (`executeScriptValidateToken`) : what the code answers.
 async fn custom(app: &Arc<App>, user: &Document, token: &str, provider: &Document) -> Outcome<Bson> {
     let category = "CUSTOM_TOKEN_VALIDATOR_FUN";
-    let text = provider.get_str("customTokenValidatorFunJS").unwrap_or_default().to_owned();
+    let text = am_sandbox::Text::from(provider.get_str("customTokenValidatorFunJS").unwrap_or_default());
     let user_text = user.get("_id").map(to_text).unwrap_or_default();
     let run = crate::code::CodeToRun {
         code: am_sandbox::Code {
             api_category: category.to_owned(),
             code: text.clone(),
             hash: Some(crate::lean::hash_of(&user_text, &text)),
-            source_map: provider.get_str("customTokenValidatorFunMap").ok().map(str::to_owned),
+            source_map: provider.get_str("customTokenValidatorFunMap").ok().map(Into::into),
             kind: None,
             name: None,
             source_file: None,

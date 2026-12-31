@@ -6,7 +6,10 @@
 //! it binds it, and checks the socket first (a TCP socket bound to that port, listening). New connections wait in
 //! the queue of the kernel meanwhile : none is refused, and clients resume their TLS sessions after.
 //!
-//! Unix only. A crash or a real stop still closes the sockets.
+//! Unix only. A crash or a real stop still closes the sockets, unless systemd holds them : a service of systemd with
+//! sockets of its own (socket activation, `LISTEN_FDS` and `LISTEN_PID`) gets them at every start, so while API Maker
+//! starts again for any reason, new connections wait in the queue of the kernel and none is refused. Those are taken
+//! by their port as well ([`take`]).
 
 use std::collections::HashMap;
 use std::net::TcpListener;
@@ -23,8 +26,27 @@ static GIVEN: Mutex<Option<HashMap<u16, i32>>> = Mutex::new(None);
 /// do not have the descriptors (they are closed on `exec` again once taken), and the next restart names its own.
 fn given() -> parking_lot::MappedMutexGuard<'static, HashMap<u16, i32>> {
     parking_lot::MutexGuard::map(GIVEN.lock(), |given| {
-        given.get_or_insert_with(|| std::env::var(ENV).map(|text| parse(&text)).unwrap_or_default())
+        given.get_or_insert_with(|| {
+            let mut all = std::env::var(ENV).map(|text| parse(&text)).unwrap_or_default();
+            // What the program before gave wins : after its `exec` the descriptors of systemd may be others.
+            for (port, fd) in
+                of_systemd(std::env::var("LISTEN_PID").ok().as_deref(), std::env::var("LISTEN_FDS").ok().as_deref())
+            {
+                all.entry(port).or_insert(fd);
+            }
+            all
+        })
     })
+}
+
+/// The sockets systemd gave this process (`LISTEN_FDS` of them from descriptor 3, for the process `LISTEN_PID`), by
+/// the port each is bound to.
+fn of_systemd(pid: Option<&str>, count: Option<&str>) -> Vec<(u16, i32)> {
+    if pid.and_then(|pid| pid.trim().parse::<u32>().ok()) != Some(std::process::id()) {
+        return Vec::new();
+    }
+    let count = count.and_then(|count| count.trim().parse::<i32>().ok()).unwrap_or(0).clamp(0, 64);
+    (3..3 + count).filter_map(|fd| imp::port_of(fd).map(|port| (port, fd))).collect()
 }
 
 /// `38246:3,443:7` : the descriptor of each port.
@@ -123,6 +145,25 @@ mod imp {
         Ok(TcpListener::from(socket))
     }
 
+    /// The port a descriptor is a TCP socket of.
+    #[allow(
+        unsafe_code,
+        reason = "a descriptor systemd named in LISTEN_FDS is borrowed to read its port, and left alone"
+    )]
+    pub(super) fn port_of(fd: i32) -> Option<u16> {
+        if !is_open(fd) {
+            return None;
+        }
+        // SAFETY : the descriptor is open (checked just above) and stays so while its address is read : nothing of this
+        // process closes a descriptor it does not own.
+        let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+        let socket = socket2::SockRef::from(&borrowed);
+        if socket.r#type().ok()? != socket2::Type::STREAM {
+            return None;
+        }
+        socket.local_addr().ok()?.as_socket().map(|address| address.port())
+    }
+
     /// Whether a descriptor is open in this process, without touching it.
     fn is_open(fd: i32) -> bool {
         let folder = if cfg!(target_os = "linux") { "/proc/self/fd" } else { "/dev/fd" };
@@ -141,6 +182,10 @@ mod imp {
 
     pub(super) fn adopt(_fd: i32, _port: u16) -> io::Result<TcpListener> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "listeners are kept across a restart on Unix only"))
+    }
+
+    pub(super) fn port_of(_fd: i32) -> Option<u16> {
+        None
     }
 }
 
@@ -181,5 +226,21 @@ mod tests {
         let udp_port = not.local_addr().expect("an address").port();
         assert!(imp::adopt(not.into_raw_fd(), udp_port).is_err());
         assert!(imp::adopt(987_654, 1).is_err(), "a descriptor which is not open");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sockets_of_systemd_are_found_by_their_port_for_this_process_only() {
+        use std::os::fd::AsRawFd as _;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
+        let port = listener.local_addr().expect("an address").port();
+        let fd = listener.as_raw_fd();
+        // systemd gives them from 3 on : here the count reaches the descriptor of the listener.
+        let count = (fd - 2).to_string();
+        let found = of_systemd(Some(&std::process::id().to_string()), Some(&count));
+        assert!(found.contains(&(port, fd)), "{found:?}");
+        assert!(of_systemd(Some("1"), Some(&count)).is_empty(), "the sockets of another process");
+        assert!(of_systemd(None, Some(&count)).is_empty());
+        assert!(of_systemd(Some(&std::process::id().to_string()), None).is_empty());
     }
 }

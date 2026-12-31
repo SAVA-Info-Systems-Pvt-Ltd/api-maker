@@ -926,9 +926,9 @@ pub(crate) fn written_code(run: &CodeToRun) -> Document {
     let code = &run.code;
     doc! {
         "apiCategory": &code.api_category,
-        "code": &code.code,
+        "code": code.code.as_str(),
         "codeHash": text(&code.hash),
-        "codeSourceMap": text(&code.source_map),
+        "codeSourceMap": code.source_map.as_deref().map_or(Bson::Null, Bson::from),
         "codeType": text(&code.kind),
         "codeName": text(&code.name),
         "sourceFile": text(&code.source_file),
@@ -945,9 +945,9 @@ pub(crate) fn read_code(told: &Document) -> CodeToRun {
     CodeToRun {
         code: Code {
             api_category: text("apiCategory").unwrap_or_default(),
-            code: text("code").unwrap_or_default(),
+            code: told.get_str("code").unwrap_or_default().into(),
             hash: text("codeHash"),
-            source_map: text("codeSourceMap"),
+            source_map: told.get_str("codeSourceMap").ok().map(Into::into),
             kind: text("codeType"),
             name: text("codeName"),
             source_file: text("sourceFile"),
@@ -1947,7 +1947,7 @@ mod tests {
         let run = CodeToRun {
             code: Code {
                 api_category: "INSTANCES".to_owned(),
-                code: "module.exports = 1;".to_owned(),
+                code: "module.exports = 1;".into(),
                 hash: Some("-7".to_owned()),
                 source_map: None,
                 kind: Some("pre_hook".to_owned()),

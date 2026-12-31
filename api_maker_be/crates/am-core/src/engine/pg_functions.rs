@@ -44,14 +44,21 @@ const DEEPEST_CALL: usize = 8;
 /// How many names are looked for at once.
 const NAMES_AT_ONCE: usize = 100;
 
-/// The functions somebody made, each with its language and its text, among the ones whose text says so. (One whose body is no text
-/// says it with the statement which made it.)
+/// The functions somebody made, each with its language and its text, among the ones whose text says so ([`functions_which`]). (One
+/// whose body is no text says it with the statement which made it.)
 const FUNCTIONS: &str = "SELECT p.proname::text, l.lanname::text,
         CASE WHEN p.prosrc = '' THEN pg_catalog.pg_get_functiondef(p.oid) ELSE p.prosrc END
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_language l ON l.oid = p.prolang AND l.lanname NOT IN ('internal', 'c')
-    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-    WHERE ";
+    WHERE CASE WHEN p.pronamespace IN (
+        SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')) THEN ";
+
+/// The statement which finds the functions somebody made which are so (`are`). A server has more than 3,000 functions of its own :
+/// whose a function is comes first, and only the texts of the others are looked through, in whichever order the server would do
+/// that by itself. (On a small server : 1 ms in the place of 300, as long as nobody made any.)
+fn functions_which(are: &str) -> String {
+    format!("{FUNCTIONS} {are} ELSE false END")
+}
 
 /// The body of a function which is no text calls one of the server which leaves something. (To write such a body down, the server
 /// waits for whoever changes a table in it : it is asked for the ones which are of interest only.)
@@ -292,11 +299,15 @@ struct Known {
     /// How often functions were changed, and how often they had been when the server was asked for what it said.
     changes: u64,
     asked_after: u64,
+    /// Somebody asks the server beside the statements ([`AsksNow`]) : the ones which come meanwhile leave it at that. (Hundreds
+    /// come before a server answered for the first time. If each of them asked, it would look for the same for minutes.)
+    is_asked: bool,
 }
 
 impl Default for Known {
     fn default() -> Self {
-        Self { said: Said::Nothing, since: Used::now_used(), holds: Duration::ZERO, changes: 0, asked_after: 0 }
+        let (said, since) = (Said::Nothing, Used::now_used());
+        Self { said, since, holds: Duration::ZERO, changes: 0, asked_after: 0, is_asked: false }
     }
 }
 
@@ -308,6 +319,11 @@ impl Known {
             _ if self.since.unused_for(self.holds) => Asks::Beside,
             _ => Asks::NotNow,
         }
+    }
+
+    /// Whether the server is to be asked again, and nobody does yet.
+    fn wants_somebody(&self) -> bool {
+        !self.is_asked && self.asks() != Asks::NotNow
     }
 
     fn called_by(&self, text: &str) -> Option<Leaves> {
@@ -332,7 +348,7 @@ impl Functions {
     /// again.
     pub(super) fn called_by(&self, text: &str) -> (Option<Leaves>, bool) {
         let known = self.known.read();
-        (known.called_by(text), known.asks() != Asks::NotNow)
+        (known.called_by(text), known.wants_somebody())
     }
 
     /// What a text of somebody leaves by what it calls.
@@ -357,22 +373,39 @@ impl Functions {
     /// The server said it, which was asked once so many changes were made.
     fn are(&self, said: Said, holds: Duration, asked_after: u64) {
         let mut known = self.known.write();
-        *known = Known { said, since: Used::now_used(), holds, changes: known.changes, asked_after };
+        let (changes, is_asked) = (known.changes, known.is_asked);
+        *known = Known { said, since: Used::now_used(), holds, changes, asked_after, is_asked };
     }
 
     fn asks(&self) -> Asks {
         self.known.read().asks()
     }
 
-    /// Whether the server is to be asked beside the statements : by the first one which asks this.
+    /// Whether the server is to be asked beside the statements : by the first one which asks this, until it is done with it
+    /// ([`Functions::are_asked`]).
     fn are_old(&self) -> bool {
         let mut known = self.known.write();
-        let are_old = known.asks() != Asks::NotNow;
+        let are_old = known.wants_somebody();
         if are_old {
+            known.is_asked = true;
             known.since.now();
             known.holds = known.holds.max(HOLDS);
         }
         are_old
+    }
+
+    /// Whoever asked the server beside the statements is done with it.
+    fn are_asked(&self) {
+        self.known.write().is_asked = false;
+    }
+}
+
+/// Somebody asks the server beside the statements, as long as this is there.
+struct AsksNow(Arc<Pool>);
+
+impl Drop for AsksNow {
+    fn drop(&mut self) {
+        self.0.functions().are_asked();
     }
 }
 
@@ -475,14 +508,15 @@ fn asks_while_they_go_on(pool: &Arc<Pool>, at_first: Duration) {
     if !pool.functions().are_old() {
         return;
     }
-    let pool = Arc::clone(pool);
+    let now = AsksNow(Arc::clone(pool));
     tokio::spawn(async move {
+        let pool = &now.0;
         let functions = pool.functions();
         let _one = functions.asked.lock().await;
         let changes = functions.changes();
-        let mut asked = read(&pool, at_first).await;
+        let mut asked = read(pool, at_first).await;
         if at_first < WHILE_NOBODY_WAITS && asked.as_ref().is_err_and(|thrown| Why::of(thrown) == Why::IsTooSlow) {
-            asked = read(&pool, WHILE_NOBODY_WAITS).await;
+            asked = read(pool, WHILE_NOBODY_WAITS).await;
         }
         let thrown = match asked {
             Ok((names, holds)) => return functions.are(Said::These(names), holds, changes),
@@ -511,16 +545,16 @@ fn asks_while_they_go_on(pool: &Arc<Pool>, at_first: Duration) {
 async fn read(pool: &Arc<Pool>, at_most: Duration) -> Outcome<(Names, Duration)> {
     let mut server = Beside::of(pool, at_most <= WHILE_ONE_WAITS).await?;
     let mut took = Duration::ZERO;
-    let mut functions_which = async |server: &mut Beside, are: &str| {
+    let mut found_which = async |server: &mut Beside, are: &str| {
         let left = at_most.saturating_sub(took).as_millis().max(1);
-        let text = format!("SET LOCAL statement_timeout = {left}; {FUNCTIONS} {are}");
+        let text = format!("SET LOCAL statement_timeout = {left}; {}", functions_which(are));
         let (found, time) = server.run(&text, &[]).await?;
         took += time;
         Outcome::Ok(texts_of(found))
     };
     let mut found = Names::default();
     let can_leave = format!("p.prosrc ~* $am${CAN_LEAVE}$am$ OR {CALLS_ONE_OF_THE_SERVER}");
-    for [name, language, body] in functions_which(&mut server, &can_leave).await? {
+    for [name, language, body] in found_which(&mut server, &can_leave).await? {
         let leaves = Leaves::of_a_body(&language, &body);
         if !leaves.is_nothing() {
             found.add(&name.to_lowercase(), &leaves);
@@ -534,7 +568,7 @@ async fn read(pool: &Arc<Pool>, at_most: Duration) -> Outcome<(Names, Duration)>
         let known = calls.len();
         for some in new.chunks(NAMES_AT_ONCE) {
             let have_one = format!("p.prosrc ~* $am${}$am$", names_in(some));
-            let callers = functions_which(&mut server, &have_one).await?;
+            let callers = found_which(&mut server, &have_one).await?;
             calls.extend(callers.map(|[name, _, body]| (name.to_lowercase(), body)));
             let listed = am_supabase::ident::array_literal(some.iter().map(|name| Some(name.as_str())));
             let (hang_on_one, _) = server.run(HANGS_ON, &[Some(listed)]).await?;
@@ -723,6 +757,16 @@ mod tests {
         assert_eq!(functions.asks(), Asks::First);
         assert_eq!(functions.called_by(TEXT), (None, true));
         assert!(is_anything(functions.called_by_somebody("SELECT 1")));
+        assert!(functions.are_old() && !functions.are_old(), "one asks for it");
+        assert_eq!(
+            functions.called_by(TEXT),
+            (None, false),
+            "the ones which come before the server answers leave it at that"
+        );
+        assert_eq!(functions.asks(), Asks::First, "a text of somebody waits for the answer all the same");
+        functions.are_asked();
+        assert!(functions.are_old(), "it did not answer : the next one asks");
+        functions.are_asked();
 
         functions.are(Said::NotYet, Duration::ZERO, 0);
         assert!(is_anything(functions.called_by(TEXT).0) && is_anything(functions.called_by_somebody(TEXT)));
@@ -730,6 +774,8 @@ mod tests {
         assert_eq!(functions.asks(), Asks::NotNow);
         functions.are_changed();
         assert_eq!(functions.asks(), Asks::NotNow, "whoever looks for them already goes on");
+        assert!(!functions.called_by(TEXT).1);
+        functions.are_asked();
 
         // Something was changed since that one began.
         functions.are(known(), HOLDS, 0);
@@ -748,7 +794,15 @@ mod tests {
         assert_eq!(functions.asks(), Asks::Beside);
         assert_eq!(functions.called_by_somebody(TEXT), Some(leaves.clone()), "nobody waits");
         assert!(functions.are_old() && !functions.are_old(), "one asks for it");
-        assert_eq!(functions.called_by(TEXT), (Some(leaves), false));
+        assert_eq!(functions.called_by(TEXT), (Some(leaves.clone()), false));
+
+        // Functions change while thousands of statements run : one of them asks, whatever the others know.
+        functions.are_changed();
+        functions.are(known(), HOLDS, 1);
+        assert_eq!(functions.asks(), Asks::First);
+        assert!(!functions.called_by(TEXT).1 && !functions.are_old(), "somebody asks already");
+        functions.are_asked();
+        assert!(functions.called_by(TEXT).1 && functions.are_old());
     }
 
     #[test]

@@ -172,7 +172,7 @@ async fn run_native_of(
     let job = Job {
         admin: admin.clone(),
         admin_path,
-        codes: vec![Code { api_category: category.to_owned(), code, ..Code::default() }],
+        codes: vec![Code { api_category: category.to_owned(), code: code.into(), ..Code::default() }],
         req,
         res: doc! { "errors": [] },
         classes: None,

@@ -1259,9 +1259,13 @@ async fn for_launchpad(
     if launchpad::installed_by_cloud(folder) {
         // API Maker Cloud looks at its servers some times an hour, and takes over what it finds there.
         let message = if integrity.is_some() {
-            format!("API Maker Cloud runs this server : it sees version {version} by itself within some minutes, and keeps it.")
+            format!(
+                "API Maker Cloud runs this server : it sees version {version} by itself within some minutes, and keeps it."
+            )
         } else {
-            format!("API Maker Cloud runs this server : it shows version {version} within some minutes. It keeps released versions only.")
+            format!(
+                "API Maker Cloud runs this server : it shows version {version} within some minutes. It keeps released versions only."
+            )
         };
         reporter.log(app, &message, false).await;
         return launchpad::Staged { integrity, panels };

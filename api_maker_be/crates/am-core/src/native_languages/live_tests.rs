@@ -154,11 +154,7 @@ async fn the_native_code_of_every_language_runs_on_a_version_installed_from_its_
         let job = Job {
             admin: "608ea15e890e0c4d20101a4d".to_owned(),
             admin_path: "test".to_owned(),
-            codes: vec![Code {
-                api_category: "CUSTOM_APIS".to_owned(),
-                code: code_of(id).to_owned(),
-                ..Code::default()
-            }],
+            codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: code_of(id).into(), ..Code::default() }],
             res: doc! { "errors": [] },
             ..Job::default()
         };

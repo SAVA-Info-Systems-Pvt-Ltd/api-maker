@@ -57,8 +57,8 @@ fn a_piece_of_code_handed_on_keeps_where_it_runs_and_its_file() {
     let piece = CodeToRun {
         code: am_sandbox::Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: "module.exports = async () => 1;".to_owned(),
-            source_map: Some("{}".to_owned()),
+            code: "module.exports = async () => 1;".into(),
+            source_map: Some("{}".into()),
             ..am_sandbox::Code::default()
         },
         native: Bson::Boolean(false),
@@ -145,7 +145,7 @@ async fn left_by(app: &Arc<App>, user: &Document, asked: Option<&str>, code: &st
     let code = CodeToRun {
         code: am_sandbox::Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: code.to_owned(),
+            code: code.into(),
             ..am_sandbox::Code::default()
         },
         native: Bson::Boolean(false),

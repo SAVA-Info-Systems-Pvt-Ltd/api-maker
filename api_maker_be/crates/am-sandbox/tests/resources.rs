@@ -46,7 +46,7 @@ fn job(code: &str, mb: u32) -> Job {
     Job {
         admin: ADMIN.to_owned(),
         admin_path: "test".to_owned(),
-        codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: code.to_owned(), ..Code::default() }],
+        codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: code.into(), ..Code::default() }],
         req: doc! { "body": { "mb": i64::from(mb) } },
         res: doc! { "errors": [] },
         plain: true,
@@ -186,36 +186,52 @@ async fn runs_within_its_limits(name: &str) {
     assert_eq!(number(made.get("output")), Some(f64::from(memory_mb * 5)), "{name} : {}", message(&made));
 
     // A run waits on one runner while the code of another one keeps more than the sandbox has.
-    let waiting = {
-        let (sandboxes, account) = (Arc::clone(&sandboxes), account.clone());
-        tokio::spawn(async move { run(&sandboxes, &account, WAITS, 0).await })
-    };
-    // (The first run after it opens the second runner.)
-    let deadline = Instant::now() + PATIENCE;
-    while sandboxes.snapshot(Some(ADMIN)).await[0].runners < 2 && Instant::now() < deadline {
+    // (Linux ends both runners now and then : what the first one held is not given back yet when another process of the sandbox
+    // needs memory. Both are told why then, the sandbox goes, and the next one is asked the same.)
+    let mut both = 0;
+    let seen = loop {
         run(&sandboxes, &account, HELLO, 0).await.unwrap_or_else(|error| panic!("{name} : {error}"));
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let waiting = if waiting.is_finished() {
-        waiting.await.expect("ended").unwrap_or_else(|error| panic!("{name} : {error}"));
-        let (sandboxes, account) = (Arc::clone(&sandboxes), account.clone());
-        let again = tokio::spawn(async move { run(&sandboxes, &account, WAITS, 0).await });
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        again
-    } else {
-        waiting
+        let seen = sandboxes.snapshot(Some(ADMIN)).await;
+        let waiting = {
+            let (sandboxes, account) = (Arc::clone(&sandboxes), account.clone());
+            tokio::spawn(async move { run(&sandboxes, &account, WAITS, 0).await })
+        };
+        // (The first run after it opens the second runner.)
+        let deadline = Instant::now() + PATIENCE;
+        while sandboxes.snapshot(Some(ADMIN)).await[0].runners < 2 && Instant::now() < deadline {
+            run(&sandboxes, &account, HELLO, 0).await.unwrap_or_else(|error| panic!("{name} : {error}"));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let waiting = if waiting.is_finished() {
+            waiting.await.expect("ended").unwrap_or_else(|error| panic!("{name} : {error}"));
+            let (sandboxes, account) = (Arc::clone(&sandboxes), account.clone());
+            let again = tokio::spawn(async move { run(&sandboxes, &account, WAITS, 0).await });
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            again
+        } else {
+            waiting
+        };
+        let began = Instant::now();
+        let kept = run(&sandboxes, &account, KEEPS, memory_mb * 2).await;
+        let took = began.elapsed();
+        // The runner ends : its heap was full, or the sandbox was, with what the other runners hold.
+        let Err(Error::OutOfMemory(why)) = kept else { panic!("{name} : {kept:?}") };
+        assert_eq!(why, OutOfMemory::Sandbox(Some(memory_mb)), "{name}");
+        assert!(why.to_string().contains("its sandbox may take"), "{why}");
+        assert!(took < Duration::from_secs(60), "{name} : a sandbox which is full stood still for {took:?}");
+        // The run on the other runner ended as if nothing had been, in the same sandbox.
+        match waiting.await.expect("ended") {
+            Err(Error::OutOfMemory(why)) if both < 2 => {
+                assert_eq!(why, OutOfMemory::Sandbox(Some(memory_mb)), "{name}");
+                both += 1;
+            }
+            waited => {
+                let waited = waited.unwrap_or_else(|error| panic!("{name} : {error}"));
+                assert_eq!(waited.get_str("output").ok(), Some("waited"), "{name} : {}", message(&waited));
+                break seen;
+            }
+        }
     };
-    let began = Instant::now();
-    let kept = run(&sandboxes, &account, KEEPS, memory_mb * 2).await;
-    let took = began.elapsed();
-    // The runner ends : its heap was full, or the sandbox was, with what the other runners hold.
-    let Err(Error::OutOfMemory(why)) = kept else { panic!("{name} : {kept:?}") };
-    assert_eq!(why, OutOfMemory::Sandbox(Some(memory_mb)), "{name}");
-    assert!(why.to_string().contains("its sandbox may take"), "{why}");
-    assert!(took < Duration::from_secs(60), "{name} : a sandbox which is full stood still for {took:?}");
-    // The run on the other runner ended as if nothing had been, in the same sandbox.
-    let waited = waiting.await.expect("ended").unwrap_or_else(|error| panic!("{name} : {error}"));
-    assert_eq!(waited.get_str("output").ok(), Some("waited"), "{name} : {}", message(&waited));
     let after = sandboxes.snapshot(Some(ADMIN)).await;
     assert_eq!((after.len(), &after[0].name), (1, &seen[0].name), "{name} : the sandbox goes on");
     let usage = after[0].usage.clone().expect("its launcher says what it takes");

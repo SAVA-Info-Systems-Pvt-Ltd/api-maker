@@ -33,7 +33,6 @@
 //! `sandbox.codeInServer: false` in the settings turns all of it off : every piece of code then runs in its
 //! sandbox.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -42,13 +41,14 @@ use std::time::Duration;
 use am_code::lean::{Lean, Verdict};
 
 use am_jslib::lean::{Ask, GivenUp, Head, Left, Logged, Outcome, Parts, Piece, Said, Shown};
-use am_sandbox::{Account, Called, Calls, Kept, There, Wrong};
+use am_sandbox::{Account, Called, Calls, Kept, Text, There, Wrong};
 use am_value::js::value::{is_truthy, to_text};
 use am_value::json::{write_bson, write_string};
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 use parking_lot::RwLock;
 
+use crate::FastMap;
 use crate::app::App;
 use crate::code::CodeToRun;
 use crate::consts::header;
@@ -94,7 +94,7 @@ const SLOW: Duration = Duration::from_secs(1);
 pub(crate) struct Known {
     /// Its number in this process : the engines know it by this.
     id: u64,
-    code: Box<str>,
+    code: Text,
     /// Whether it is lean : what its seal says, else what the program `am_tools` answered the first time a run
     /// needed it ([`Known::learn`]). Set once.
     verdict: OnceLock<Facts>,
@@ -272,7 +272,7 @@ impl Drop for Asking<'_> {
     }
 }
 
-static KNOWN: LazyLock<RwLock<HashMap<u64, Arc<Known>>>> = LazyLock::new(RwLock::default);
+static KNOWN: LazyLock<RwLock<FastMap<Text, Arc<Known>>>> = LazyLock::new(RwLock::default);
 /// How many lean runs this process made to their end, and how many it gave up : said in the log with every run which
 /// is given up (`AM_LOG=info,am_core::lean=debug`).
 static DONE: AtomicU64 = AtomicU64::new(0);
@@ -286,15 +286,9 @@ pub(crate) fn done() -> u64 {
 
 /// What is known of a piece of compiled code : whether it is lean is read in its seal the first time it is seen
 /// ([`am_code::lean::unseal`]). For code without a seal it is not known yet ([`Known::learn`]).
-pub(crate) fn known(code: &str) -> Arc<Known> {
-    use std::hash::BuildHasher as _;
-
-    let hash = foldhash::fast::FixedState::default().hash_one(code);
-    if let Some(found) = KNOWN.read().get(&hash) {
-        // The very code, not only its hash : what is known of one piece is never taken for another.
-        if *found.code == *code {
-            return Arc::clone(found);
-        }
+pub(crate) fn known(code: &Text) -> Arc<Known> {
+    if let Some(found) = KNOWN.read().get(code) {
+        return Arc::clone(found);
     }
     let verdict = OnceLock::new();
     if let Some(sealed) = sealed(code) {
@@ -302,7 +296,7 @@ pub(crate) fn known(code: &str) -> Arc<Known> {
     }
     let found = Arc::new(Known {
         id: NEXT.fetch_add(1, Ordering::Relaxed),
-        code: code.into(),
+        code: code.clone(),
         verdict,
         learning: AtomicBool::new(false),
         learned: tokio::sync::Notify::new(),
@@ -317,15 +311,14 @@ pub(crate) fn known(code: &str) -> Arc<Known> {
         writes_more: AtomicBool::new(false),
     });
     let mut known = KNOWN.write();
-    if let Some(first) = known.get(&hash) {
-        // Found out by another thread meanwhile : one piece of code is known once. Two pieces under one hash : the
-        // second one is found out every time it is asked for.
-        return if *first.code == *code { Arc::clone(first) } else { found };
+    if let Some(first) = known.get(code) {
+        // Found out by another thread meanwhile : one piece of code is known once.
+        return Arc::clone(first);
     }
     if known.len() >= MOST_KNOWN {
         known.clear();
     }
-    known.insert(hash, Arc::clone(&found));
+    known.insert(code.clone(), Arc::clone(&found));
     found
 }
 
@@ -357,7 +350,7 @@ fn asks_the_program() {
 /// [`crate::code::hash_code`] of the id of an account followed by a piece of its code : the name what a runner
 /// compiled of the code is kept under. The code is not read again for it, and the two are not written as one text :
 /// what the code adds to a hash is kept with what is known of it ([`known`]).
-pub(crate) fn hash_of(admin: &str, code: &str) -> String {
+pub(crate) fn hash_of(admin: &str, code: &Text) -> String {
     let (of_code, power) = known(code).hashed;
     let of_admin = admin.encode_utf16().fold(0_i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)));
     of_admin.wrapping_mul(power).wrapping_add(of_code).to_string()
@@ -1201,15 +1194,16 @@ mod tests {
 
     #[test]
     fn what_is_known_of_code_is_found_out_once() {
-        let first = known(HOOK);
+        let first = known(&HOOK.into());
         assert!(first.is_lean());
         // It makes no promise : what a run without promises loads is the same code without its `async`.
         assert_eq!(
             first.without_async(),
             Some("\"use strict\";\n      function main(g) { g.req.query.seen = true; }\nmodule.exports = main;")
         );
-        assert!(Arc::ptr_eq(&first, &known(HOOK)), "the same code is known once");
-        let other = known("\"use strict\";\nasync function main(g) { return new Date(); }\nmodule.exports = main;");
+        assert!(Arc::ptr_eq(&first, &known(&HOOK.into())), "the same code is known once");
+        let other =
+            known(&"\"use strict\";\nasync function main(g) { return new Date(); }\nmodule.exports = main;".into());
         assert!(!other.is_lean());
         assert_ne!(first.id, other.id);
         // The hash of an account's id followed by its code is the one of the two written as one text.
@@ -1222,13 +1216,13 @@ mod tests {
             ("x", &"long code ".repeat(5000)),
         ] {
             assert_eq!(
-                hash_of(admin, code),
+                hash_of(admin, &code.into()),
                 crate::code::hash_code(&format!("{admin}{code}")),
                 "{admin} {}",
                 code.len()
             );
         }
-        assert_eq!(hash_of("608ea15e890e0c4d20101a4d", "module.exports = 1;"), "1100090675");
+        assert_eq!(hash_of("608ea15e890e0c4d20101a4d", &"module.exports = 1;".into()), "1100090675");
     }
 
     /// What a save compiles carries whether it is lean : a run reads it in the code, and asks the program nothing.
@@ -1241,13 +1235,13 @@ mod tests {
             panic!("sealed lean : {}", saved.code)
         };
         assert_eq!(lean.writes.as_deref(), Some(&["query".to_owned()][..]));
-        let piece = known(&saved.code);
+        let piece = known(&saved.code.as_str().into());
         assert!(piece.verdict.get().is_some(), "known from its seal, before any run");
         assert!(piece.is_lean() && !piece.learning.load(Ordering::Relaxed));
         let group = [CodeToRun {
             code: am_sandbox::Code {
-                code: saved.code.clone(),
-                source_map: Some(saved.map.clone()),
+                code: saved.code.as_str().into(),
+                source_map: Some(saved.map.as_str().into()),
                 ..am_sandbox::Code::default()
             },
             native: Bson::Boolean(false),
@@ -1272,7 +1266,7 @@ mod tests {
     async fn code_without_a_seal_is_asked_of_the_program_once() {
         asks_the_program();
         let code = "\"use strict\";\nasync function main(g) { g.req.query.unsealed = 1; }\nmodule.exports = main;";
-        let unsealed = known(code);
+        let unsealed = known(&code.into());
         assert!(unsealed.verdict.get().is_none() && !unsealed.is_lean(), "not known before a run needs it");
         // Runs which need it at once all wait for the one answer.
         let learned = futures_util::future::join_all((0..8).map(|_| unsealed.learn(LEARN))).await;
@@ -1285,7 +1279,7 @@ mod tests {
         // A run of code without a seal : the program says it is lean, and it runs here.
         let other = "\"use strict\";\nasync function main(g) { g.req.query.asked = 2; }\nmodule.exports = main;";
         let group = [CodeToRun {
-            code: am_sandbox::Code { code: other.to_owned(), ..am_sandbox::Code::default() },
+            code: am_sandbox::Code { code: other.into(), ..am_sandbox::Code::default() },
             native: Bson::Boolean(false),
             ..CodeToRun::default()
         }];
@@ -1302,12 +1296,13 @@ mod tests {
             "\"use strict\";\nfunction main(g) { return 1; }\nmodule.exports = main;",
             &Verdict::Not("sealed so".to_owned()),
         );
-        let sealed = known(&sealed);
+        let sealed = known(&sealed.into());
         assert!(sealed.verdict.get().is_some() && !sealed.is_lean());
         // Once the program could not answer for a piece of code, it is not asked again for a while : the code runs
         // in its sandbox, at once.
-        let failed =
-            known("\"use strict\";\nasync function main(g) { g.req.query.failed = 1; }\nmodule.exports = main;");
+        let failed = known(
+            &"\"use strict\";\nasync function main(g) { g.req.query.failed = 1; }\nmodule.exports = main;".into(),
+        );
         failed.failed_at.store(crate::instance::now_millis(), Ordering::Relaxed);
         let started = std::time::Instant::now();
         assert!(!failed.learn(LEARN).await);
@@ -1319,7 +1314,8 @@ mod tests {
 
     #[test]
     fn code_whose_runs_are_given_up_goes_back_to_its_sandbox() {
-        let code = known("\"use strict\";\nasync function main(g) { return g.req.body.a.b; }\nmodule.exports = main;");
+        let code =
+            known(&"\"use strict\";\nasync function main(g) { return g.req.body.a.b; }\nmodule.exports = main;".into());
         assert!(code.is_lean());
         // Runs which are given up now and then change nothing.
         for _ in 0..100 {
@@ -1339,7 +1335,7 @@ mod tests {
         // Code which does not end in its time, or does not load, never comes back.
         code.gave_up(&GivenUp::TooLong);
         assert!(!code.is_lean());
-        let other = known("\"use strict\";\nasync function main(g) { return 1; }\nmodule.exports = main;");
+        let other = known(&"\"use strict\";\nasync function main(g) { return 1; }\nmodule.exports = main;".into());
         other.gave_up(&GivenUp::NotLean("no".to_owned()));
         assert!(!other.is_lean());
     }
@@ -1376,8 +1372,9 @@ mod tests {
 
     #[test]
     fn the_thread_is_watched_for_the_first_runs_and_for_code_which_was_slow() {
-        let code =
-            known("\"use strict\";\nasync function main(g) { return g.req.body.watched; }\nmodule.exports = main;");
+        let code = known(
+            &"\"use strict\";\nasync function main(g) { return g.req.body.watched; }\nmodule.exports = main;".into(),
+        );
         assert!(code.is_watched(), "its first runs");
         code.ran.store(100, Ordering::Relaxed);
         assert!(!code.is_watched(), "quick code which ran often is not");

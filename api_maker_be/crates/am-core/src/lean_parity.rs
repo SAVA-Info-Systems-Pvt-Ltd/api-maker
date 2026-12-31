@@ -66,8 +66,8 @@ fn pieces(typescript: &[&str], keeps_on: bool) -> Vec<CodeToRun> {
                 code: Code {
                     api_category: "INSTANCES".to_owned(),
                     hash: Some(crate::code::hash_code(&format!("{ADMIN}{}", compiled.code))),
-                    code: compiled.code,
-                    source_map: Some(compiled.map),
+                    code: compiled.code.into(),
+                    source_map: Some(compiled.map.into()),
                     kind: Some("pre_hook".to_owned()),
                     name: Some("checked".to_owned()),
                     source_file: None,
@@ -1337,7 +1337,7 @@ async fn a_run_which_asks_too_much_or_too_long_goes_to_its_sandbox_with_what_it_
     let (left, made, answered) = asked_here("rounds", &five, &rows, true).await;
     assert!(matches!(left, Err(GivenUp::NotLean(_))), "{left:?}");
     assert_eq!((made.len(), answered.len()), (4, 4));
-    assert!(!known(&am_tsc::to_javascript(&five).expect("compiles").code).is_lean(), "it stays in its sandbox");
+    assert!(!known(&am_tsc::to_javascript(&five).expect("compiles").code.into()).is_lean(), "it stays in its sandbox");
     // Many calls made together.
     let many = wrapped(
         "const counts = await Promise.all(Array.from({ length: 17 }, (_, at) => g.sys.db.count({ collection: 'c' + at })));\nreturn counts.length;",
@@ -1357,7 +1357,7 @@ async fn a_run_which_asks_too_much_or_too_long_goes_to_its_sandbox_with_what_it_
     // The size is the rows', not the code's : the run is given up, the code is still lean.
     assert!(matches!(left, Err(GivenUp::Unsure(_))), "{left:?}");
     assert_eq!((made.len(), answered.len()), (1, 0), "the call was made, and what it gave is not kept twice");
-    assert!(known(&am_tsc::to_javascript(&looks).expect("compiles").code).is_lean(), "smaller rows run here");
+    assert!(known(&am_tsc::to_javascript(&looks).expect("compiles").code.into()).is_lean(), "smaller rows run here");
     let (left, made, _) = asked_here("sizes", HANDS_BACK, &large, true).await;
     assert_eq!(left.expect("done").1.get_array("output").map(Vec::len).ok(), Some(2000));
     assert_eq!(made, ["db.getAll"]);
@@ -1424,9 +1424,9 @@ fn a_call_only_reads_when_it_is_one_which_reads_and_asks_for_no_hooks() {
 
 #[test]
 fn code_whose_runs_take_long_goes_back_to_its_sandbox() {
-    let code = known(
-        "\"use strict\";\nasync function main(g) { return g.req.body.rows.map(row => row.n); }\nmodule.exports = main;",
-    );
+    let code =
+        "\"use strict\";\nasync function main(g) { return g.req.body.rows.map(row => row.n); }\nmodule.exports = main;";
+    let code = known(&code.into());
     assert!(code.is_lean());
     // A run which takes long now and then changes nothing.
     for _ in 0..100 {

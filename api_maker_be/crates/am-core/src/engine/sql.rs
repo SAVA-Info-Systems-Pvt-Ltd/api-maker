@@ -7,6 +7,7 @@
 
 use am_sql::{Built, Dialect, Options};
 use am_value::js::value::{is_nullish, is_truthy};
+use am_value::json::raw::Form;
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
@@ -15,7 +16,7 @@ use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::instance::schema;
 use crate::request::AmData;
 use crate::response::Rendered;
-use crate::rows::Bunches;
+use crate::rows::{Arriving, Bunches};
 use crate::written::Written;
 
 /// A statement which writes, for the methods of a driver which shape it.
@@ -201,14 +202,48 @@ pub fn number_of(digits: String) -> Bson {
 
 /// Rows written as a JSON list of this form.
 #[must_use]
-pub fn rendered(rows: Vec<Bson>, form: am_value::json::raw::Form) -> Rendered {
+pub fn rendered(rows: Vec<Bson>, form: Form) -> Rendered {
     let mut json = Vec::with_capacity(1024);
     let count = rows.len();
     match form {
-        am_value::json::raw::Form::Json => am_value::json::write_array(&mut json, &rows),
-        am_value::json::raw::Form::Tagged => am_sandbox::value::write(&mut json, &Bson::Array(rows)),
+        Form::Json => am_value::json::write_array(&mut json, &rows),
+        Form::Tagged => am_sandbox::value::write(&mut json, &Bson::Array(rows)),
     }
     Rendered { json, rows: count, tagged: None }
+}
+
+/// The names of columns as JSON keys (`"name":`), when each is there once and none is an index of an array : a row is then
+/// written value by value, in their order.
+#[must_use]
+pub fn json_names<'a>(columns: impl ExactSizeIterator<Item = &'a str>) -> Option<Vec<Vec<u8>>> {
+    let mut names: Vec<Vec<u8>> = Vec::with_capacity(columns.len());
+    for name in columns {
+        if am_value::json::array_index(name).is_some() {
+            return None;
+        }
+        let mut key = Vec::with_capacity(name.len() + 3);
+        am_value::json::write_string(&mut key, name);
+        key.push(b':');
+        names.push(key);
+    }
+    // (A table has some dozens of columns at the most : each is held against those before it, by its length first.)
+    let is_twice = |at: usize| names[..at].iter().any(|before| *before == names[at]);
+    if names.len() <= 64 {
+        return (!(1..names.len()).any(is_twice)).then_some(names);
+    }
+    let seen: crate::FastSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    (seen.len() == names.len()).then_some(names)
+}
+
+/// Whether the text of a whole number is the JSON JavaScript writes for it : no sign but `-`, no zero in front,
+/// not `-0`, and few enough digits for a double to hold it exactly.
+#[must_use]
+pub fn is_plain_integer(text: &[u8]) -> bool {
+    let digits = text.strip_prefix(b"-").unwrap_or(text);
+    !digits.is_empty()
+        && digits.len() <= 15
+        && digits.iter().all(u8::is_ascii_digit)
+        && (digits[0] != b'0' || (digits.len() == 1 && digits.len() == text.len()))
 }
 
 /// A database which is asked in SQL.
@@ -245,7 +280,7 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
         app: &'a App,
         am: &'a AmData,
         statement: &'a Built,
-        form: am_value::json::raw::Form,
+        form: Form,
     ) -> BoxFuture<'a, Outcome<Rendered>> {
         Box::pin(async move { Ok(rendered(self.rows(app, am, statement).await?, form)) })
     }
@@ -267,6 +302,18 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
     /// Runs a statement which reads, and hands its rows over as they arrive. What the database answers the
     /// statement with comes with the rows.
     fn stream<'a>(&'a self, app: &'a App, am: &'a AmData, statement: Built) -> BoxFuture<'a, Outcome<Bunches>>;
+
+    /// [`SqlDriver::stream`] for rows which go on as JSON of a form when there is one (`form`) : written straight from what the
+    /// database sends, where the driver does that and nothing is in its way. As values else.
+    fn stream_as<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a AmData,
+        statement: Built,
+        _form: Option<Form>,
+    ) -> BoxFuture<'a, Outcome<Arriving>> {
+        Box::pin(async move { self.stream(app, am, statement).await.map(Arriving::Values) })
+    }
 
     /// Runs a statement which writes. Everything which can give the request back untouched
     /// ([`Thrown::NotDone`]) happens before the statement is sent, and `am.wrote` is set right before it is :

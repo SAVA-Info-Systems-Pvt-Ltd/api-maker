@@ -283,7 +283,7 @@ impl Backend {
             admin_path: "test".to_owned(),
             codes: vec![Code {
                 api_category: "CUSTOM_API".to_owned(),
-                code: "module.exports = 1;".to_owned(),
+                code: "module.exports = 1;".into(),
                 ..Code::default()
             }],
             req: doc! {},

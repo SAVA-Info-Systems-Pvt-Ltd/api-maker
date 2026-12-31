@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bson::{Bson, Document, doc};
@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 use postgres_protocol::IsNull;
 use postgres_protocol::authentication::md5_hash;
 use postgres_protocol::authentication::sasl::{ChannelBinding, SCRAM_SHA_256, ScramSha256};
-use postgres_protocol::message::backend::{ErrorFields, Message};
+use postgres_protocol::message::backend::{DataRowBody, ErrorFields, Message, RowDescriptionBody};
 use postgres_protocol::message::frontend;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::runtime::Handle;
@@ -30,6 +30,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use am_sql::{Built, Dialect};
 use am_value::js::date::{local_to_utc, utc_to_local};
 use am_value::js::value::{as_number, is_truthy, to_text};
+use am_value::json::raw::Form;
 use futures_util::future::BoxFuture;
 
 use super::catalog::{self, Catalog, SqlField};
@@ -54,7 +55,7 @@ use crate::instance::schema;
 use crate::instance::statements::has_word;
 use crate::links::sql::{ends_its_own, only_opens};
 use crate::request::{AmData, Sender};
-use crate::rows::{self, Bunch, Bunches, Feed, Turn};
+use crate::rows::{self, Arriving, Bunch, Bunches, Feed, Turn};
 use crate::written::Written;
 
 /// The schema a table is in when its name gives none.
@@ -753,7 +754,7 @@ impl SqlDriver for PostgreSql {
     fn rows<'a>(&'a self, app: &'a App, am: &'a AmData, statement: &'a Built) -> BoxFuture<'a, Outcome<Vec<Bson>>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
-            let theirs = Theirs::made_for(am);
+            let theirs = Theirs { has_one_plan: statement.has_one_plan, ..Theirs::made_for(am) };
             let found = match Caller::of(am) {
                 Some(caller) => as_caller(pool, &caller, &statement.sql, &statement.values, theirs).await?,
                 None => rows_of_values(&pool, &statement.sql, &statement.values, true, theirs).await?,
@@ -762,10 +763,46 @@ impl SqlDriver for PostgreSql {
         })
     }
 
+    fn rendered_rows<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a AmData,
+        statement: &'a Built,
+        form: Form,
+    ) -> BoxFuture<'a, Outcome<crate::response::Rendered>> {
+        Box::pin(async move {
+            // As the role of the caller : read in its transaction, as values.
+            if Caller::of(am).is_some() {
+                return Ok(super::sql::rendered(self.rows(app, am, statement).await?, form));
+            }
+            let pool = self.pool(app, am).await?;
+            let has_one_plan = statement.has_one_plan;
+            let theirs = Theirs { keeps_bytes: true, has_one_plan, ..Theirs::made_for(am) };
+            let found = rows_of_values(&pool, &statement.sql, &statement.values, true, theirs).await?;
+            written_out(found, form, local_to_utc)
+        })
+    }
+
     fn stream<'a>(&'a self, app: &'a App, am: &'a AmData, statement: Built) -> BoxFuture<'a, Outcome<Bunches>> {
         Box::pin(async move {
+            Ok(match self.stream_as(app, am, statement, None).await? {
+                Arriving::Values(rows) => rows,
+                // (Nobody asked for them.)
+                Arriving::Written(..) => Bunches::of(Vec::new()),
+            })
+        })
+    }
+
+    fn stream_as<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a AmData,
+        statement: Built,
+        form: Option<Form>,
+    ) -> BoxFuture<'a, Outcome<Arriving>> {
+        Box::pin(async move {
             let pool = self.pool(app, am).await?;
-            let theirs = Theirs::made_for(am);
+            let theirs = Theirs { has_one_plan: statement.has_one_plan, ..Theirs::made_for(am) };
             // As the role of the caller : read in its transaction, then handed over a bunch at a time.
             if let Some(caller) = Caller::of(am) {
                 let found = as_caller(pool, &caller, &statement.sql, &statement.values, theirs).await?;
@@ -775,12 +812,12 @@ impl SqlDriver for PostgreSql {
                 if bunches.last().is_none_or(|last| last.as_ref().is_ok_and(|last| last.len() == crate::rows::BUNCH)) {
                     bunches.push(Ok(Vec::new()));
                 }
-                return Ok(Bunches::of(bunches));
+                return Ok(Arriving::Values(Bunches::of(bunches)));
             }
             let values = values_as_texts(&statement)?;
             // Values whose texts depend on the types of their parameters are made on the connection of the rows.
             let typed = statement.values.iter().any(am_sql::postgres::wants_type).then_some(statement.values);
-            stream(pool, statement.sql, values, typed, theirs, local_to_utc).await
+            stream(pool, statement.sql, values, typed, theirs, (local_to_utc, form)).await
         })
     }
 
@@ -948,6 +985,10 @@ struct Theirs<'a> {
     sender: Option<Sender>,
     /// The text of one somebody wrote, or of one which calls what somebody wrote.
     written: Option<Text<'a>>,
+    /// Its rows are kept as the bytes the server sent ([`Rows::sent`]) : they are written out from them ([`written_out`]).
+    keeps_bytes: bool,
+    /// Its rows are found the same way whatever its values are ([`Built::has_one_plan`]) : its connection keeps it.
+    has_one_plan: bool,
 }
 
 /// A text, and what it can leave on its connection.
@@ -999,7 +1040,7 @@ async fn rows_of_a_text(
     let sender = inside.sender;
     let is_inside = held::anybody() && sender.is_some_and(|sender| pool.held.has(&pool, sender));
     let leaves = pg_functions::left_by(&pool, sql, values, is_inside).await?;
-    let theirs = Theirs { inside, sender, written: Some(Text { text: sql, leaves: &leaves }) };
+    let theirs = Theirs { inside, sender, written: Some(Text { text: sql, leaves: &leaves }), ..Theirs::default() };
     match caller {
         Some(caller) => as_caller(pool, caller, sql, values, theirs).await,
         None => rows_of_values(&pool, sql, values, repeatable, theirs).await,
@@ -1167,6 +1208,7 @@ impl Pools {
             used: crate::engine::Used::now_used(),
             generation: AtomicU64::new(0),
             lost: AtomicBool::new(false),
+            refused: AtomicU32::new(0),
             places: self.places.of(key.clone()),
             kept: self.kept.of(key.clone()),
             gives_back: AtomicBool::new(false),
@@ -1241,6 +1283,9 @@ pub struct Pool {
     generation: AtomicU64,
     /// The server was found without a statement a connection had prepared : said once in the log.
     lost: AtomicBool,
+    /// How often it refused a statement of the generated APIs a connection kept, which it ran when it was sent whole
+    /// ([`Pool::keeps_statements`]).
+    refused: AtomicU32,
     /// The settings the statements of the requests left ([`super::pg_settings`]).
     places: Arc<Places>,
     /// The connections on which they left something else ([`things`]).
@@ -1434,6 +1479,22 @@ impl Pool {
     /// The count of [`Pool::forget_prepared`] the statements of a connection are checked against.
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Whether its connections keep the statements of the generated APIs they send often. Not once the server refused them a few
+    /// times : there is a pooler before it which hands each transaction to another session.
+    fn keeps_statements(&self) -> bool {
+        self.refused.load(Ordering::Relaxed) < MOST_REFUSED
+    }
+
+    /// The server refused a statement a connection kept, and ran it when it was sent whole.
+    fn refuses_a_kept_one(&self) {
+        if self.refused.fetch_add(1, Ordering::Relaxed) + 1 == MOST_REFUSED {
+            tracing::info!(
+                "PostgreSQL refuses the statements which are kept prepared for the generated APIs (a pooler of transactions \
+                 does) : each is parsed again from now on"
+            );
+        }
     }
 
     /// See [`pg_functions`].
@@ -1669,11 +1730,48 @@ pub struct Column {
     pub type_oid: u32,
 }
 
+/// The columns of a result. They are the same each time for a statement a connection keeps ([`Statements::columns`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Columns {
+    list: Vec<Column>,
+    /// Their names as the keys of JSON objects ([`super::sql::json_names`]), once rows of them were written.
+    keys: std::sync::OnceLock<Option<Vec<Vec<u8>>>>,
+}
+
+impl FromIterator<Column> for Columns {
+    fn from_iter<Listed: IntoIterator<Item = Column>>(columns: Listed) -> Self {
+        Self { list: columns.into_iter().collect(), keys: std::sync::OnceLock::new() }
+    }
+}
+
+impl Columns {
+    /// The columns the server says.
+    fn said(body: &RowDescriptionBody) -> std::io::Result<Arc<Self>> {
+        let fields =
+            body.fields().map(|field| Ok(Column { name: field.name().to_owned(), type_oid: field.type_oid() }));
+        let list: Vec<Column> = fields.collect()?;
+        Ok(Arc::new(list.into_iter().collect()))
+    }
+
+    fn keys(&self) -> Option<&[Vec<u8>]> {
+        let names = || super::sql::json_names(self.list.iter().map(|column| column.name.as_str()));
+        self.keys.get_or_init(names).as_deref()
+    }
+}
+
+impl std::ops::Deref for Columns {
+    type Target = [Column];
+
+    fn deref(&self) -> &[Column] {
+        &self.list
+    }
+}
+
 /// The rows of a statement, as the texts the server sent.
 #[derive(Debug, Default)]
 pub struct Rows {
     /// The columns.
-    pub columns: Vec<Column>,
+    pub columns: Arc<Columns>,
     /// The values of each row, `None` for `NULL`.
     pub rows: Vec<Vec<Option<String>>>,
     /// How many rows the statement wrote or gave (`rowCount`).
@@ -1682,7 +1780,12 @@ pub struct Rows {
     pub notices: Vec<String>,
     /// The names of the types of its columns which are types of extensions ([`Named`]).
     pub names: HashMap<u32, Named>,
+    /// The rows as the server sent them, in the place of `rows`, for who asked for them so (`Theirs::keeps_bytes`).
+    pub(crate) sent: Vec<DataRowBody>,
 }
+
+/// How often a server refuses the statements the connections of a pool keep, before none is kept any more.
+const MOST_REFUSED: u32 = 8;
 
 /// How many bytes are written at once with nothing read meanwhile : what always lies between two programs.
 const FITS_BETWEEN: usize = 32 * 1024;
@@ -2034,8 +2137,107 @@ impl Connection {
 
     /// Runs a statement and reads everything it gives.
     async fn query(&mut self, sql: &str, values: &[Option<String>]) -> Result<Rows, Failure> {
+        self.query_as(sql, values, false).await
+    }
+
+    /// [`Connection::query`]. `keeps_bytes` : its rows stay as the server sent them ([`Rows::sent`]).
+    async fn query_as(&mut self, sql: &str, values: &[Option<String>], keeps_bytes: bool) -> Result<Rows, Failure> {
         self.send(sql, values, false).await?;
-        self.answer().await
+        self.answer_as(keeps_bytes).await
+    }
+
+    /// [`Connection::query_as`] for a statement whose rows are found the same way whatever its values are
+    /// ([`Built::has_one_plan`]), in no transaction : once it was sent often, its values are bound to the one the server keeps
+    /// ([`Statements::way_alone`]). When the server refuses that before it took the values, nothing ran, and the statement is sent
+    /// whole : what the database holds changed, or a pooler handed the connection to another session.
+    async fn query_kept(
+        &mut self,
+        pool: &Pool,
+        sql: &str,
+        values: &[Option<String>],
+        keeps_bytes: bool,
+    ) -> Result<Rows, Failure> {
+        let way = self.statements.way_alone(sql, pool.generation());
+        if way == Way::Unnamed {
+            return self.query_as(sql, values, keeps_bytes).await;
+        }
+        let columns = self.sends_kept(sql, values, &way).await?;
+        let mut got = Got::default();
+        let ran = self.answer_of(keeps_bytes, columns, &mut got).await;
+        self.statements.settle(std::iter::once(sql), std::slice::from_ref(&way), usize::from(got.is_parsed));
+        let code = match &ran {
+            Ok(found) => {
+                self.statements.has_columns(sql, &found.columns);
+                return ran;
+            }
+            Err(Failure::Server(fields, _)) if !got.is_bound => code_of(fields).to_owned(),
+            Err(_) => return ran,
+        };
+        self.statements.close(sql);
+        let ran = Box::pin(self.query_as(sql, values, keeps_bytes)).await;
+        if Stale::of(&way, true, &code) == Some(Stale::Pool) {
+            pool.forget_prepared();
+        } else if ran.is_ok() {
+            pool.refuses_a_kept_one();
+        }
+        ran
+    }
+
+    /// Sends a statement which is kept, or is to be from now on (`way`). Gives the columns of its rows when they are known : the
+    /// server is not asked for them then.
+    async fn sends_kept(
+        &mut self,
+        sql: &str,
+        values: &[Option<String>],
+        way: &Way,
+    ) -> Result<Option<Arc<Columns>>, Failure> {
+        let columns = if way.parses() { None } else { self.statements.columns(sql) };
+        let mut out = BytesMut::with_capacity(sql.len() + 96);
+        // Before the statement : an error of it makes the server skip what follows.
+        for name in self.statements.take_closing() {
+            frontend::close(b'S', &name, &mut out)?;
+        }
+        pipelined(&mut out, sql, values, way, columns.is_none())?;
+        frontend::sync(&mut out);
+        self.write(&out).await?;
+        Ok(columns)
+    }
+
+    /// [`Connection::query_kept`] for a statement whose rows are read as they arrive : what comes next are its rows, or its
+    /// refusal. Gives their columns when the server was not asked for them.
+    async fn begins_kept(
+        &mut self,
+        pool: &Pool,
+        sql: &str,
+        values: &[Option<String>],
+    ) -> Result<Option<Arc<Columns>>, Failure> {
+        let way = self.statements.way_alone(sql, pool.generation());
+        if way != Way::Unnamed {
+            let columns = self.sends_kept(sql, values, &way).await?;
+            let mut is_parsed = false;
+            let refused = loop {
+                match self.next_message().await? {
+                    Message::ParseComplete => is_parsed = true,
+                    Message::BindComplete => break None,
+                    Message::ErrorResponse(body) => break Some(server_error(body.fields())),
+                    _ => {}
+                }
+            };
+            self.statements.settle(std::iter::once(sql), std::slice::from_ref(&way), usize::from(is_parsed));
+            let Some(refused) = refused else { return Ok(columns) };
+            // Nothing ran : the rest of the refusal is read, and the statement sent whole.
+            let _ = self.answer().await?;
+            self.statements.close(sql);
+            if let Failure::Server(fields, _) = &refused {
+                match Stale::of(&way, true, code_of(fields)) {
+                    Some(Stale::Pool) => pool.forget_prepared(),
+                    Some(Stale::Connection) => pool.refuses_a_kept_one(),
+                    None => {}
+                }
+            }
+        }
+        self.send_bound(sql, values, "", 0).await?;
+        Ok(None)
     }
 
     /// Runs a text of `theirs`, and notes which settings it left : the server is asked for them in the same round trip. Gives
@@ -2049,12 +2251,12 @@ impl Connection {
     ) -> (Result<Rows, Failure>, bool) {
         let names = theirs.sets().map(|names| Left::asked(self.left.as_deref(), names)).unwrap_or_default();
         if names.is_empty() {
-            return (self.query(sql, values).await, true);
+            return (self.query_as(sql, values, theirs.keeps_bytes).await, true);
         }
         // (While a transaction is open, only the statements of the one who opened it run on the connection : it is asked once that
         // is over, by a statement which fails for nobody.)
         if self.is_in_transaction() || can_open(sql) {
-            let ran = self.query(sql, values).await;
+            let ran = self.query_as(sql, values, theirs.keeps_bytes).await;
             self.left = Some(Left::not_sure(names, self.left.take()));
             let is_there = matches!(ran, Ok(_) | Err(Failure::Server(..)));
             let is_there = is_there && (self.is_in_transaction() || self.is_sure(places, theirs.sender).await);
@@ -2064,7 +2266,7 @@ impl Connection {
             return (Err(failure), false);
         }
         let asked = self.send(ASKS, &[Some(json_of(&names))], false).await;
-        let ran = self.answer().await;
+        let ran = self.answer_as(theirs.keeps_bytes).await;
         let goes_on = asked.is_ok() && matches!(ran, Ok(_) | Err(Failure::Server(..)));
         let is_there = goes_on && self.note(names, places, theirs.sender).await;
         (ran, is_there)
@@ -2093,26 +2295,31 @@ impl Connection {
 
     /// Reads everything a statement gives.
     async fn answer(&mut self) -> Result<Rows, Failure> {
-        let mut found = Rows::default();
+        self.answer_as(false).await
+    }
+
+    /// [`Connection::answer`]. `keeps_bytes` : its rows stay as the server sent them ([`Rows::sent`]).
+    async fn answer_as(&mut self, keeps_bytes: bool) -> Result<Rows, Failure> {
+        self.answer_of(keeps_bytes, None, &mut Got::default()).await
+    }
+
+    /// [`Connection::answer_as`]. `columns` : the ones of the rows, when the server was not asked for them. Notes how far it
+    /// `got` with the statement.
+    async fn answer_of(
+        &mut self,
+        keeps_bytes: bool,
+        columns: Option<Arc<Columns>>,
+        got: &mut Got,
+    ) -> Result<Rows, Failure> {
+        let mut found = Rows { columns: columns.unwrap_or_default(), ..Rows::default() };
         let mut failure: Option<Failure> = None;
         loop {
             match self.next_message().await? {
-                Message::RowDescription(body) => {
-                    let mut fields = body.fields();
-                    found.columns.clear();
-                    while let Some(field) = fields.next()? {
-                        found.columns.push(Column { name: field.name().to_owned(), type_oid: field.type_oid() });
-                    }
-                }
-                Message::DataRow(body) => {
-                    let buffer = body.buffer();
-                    let mut ranges = body.ranges();
-                    let mut row = Vec::with_capacity(found.columns.len());
-                    while let Some(range) = ranges.next()? {
-                        row.push(range.map(|range| String::from_utf8_lossy(&buffer[range]).into_owned()));
-                    }
-                    found.rows.push(row);
-                }
+                Message::ParseComplete => got.is_parsed = true,
+                Message::BindComplete => got.is_bound = true,
+                Message::RowDescription(body) => found.columns = Columns::said(&body)?,
+                Message::DataRow(body) if keeps_bytes => found.sent.push(body),
+                Message::DataRow(body) => found.rows.push(texts_of_row(&body, found.columns.len())?),
                 Message::CommandComplete(body) => found.affected = row_count(body.tag()?),
                 Message::NoticeResponse(body) => {
                     let mut fields = body.fields();
@@ -2168,6 +2375,14 @@ impl Connection {
     fn is_usable(&self) -> bool {
         !self.stream.has_news()
     }
+}
+
+/// How far a server got with a statement.
+#[derive(Debug, Default)]
+struct Got {
+    is_parsed: bool,
+    /// It took the values. What it refuses before did not run.
+    is_bound: bool,
 }
 
 /// How many rows a portal is asked for at a time : a bunch ([`rows::BUNCH`]).
@@ -2397,8 +2612,14 @@ async fn statement(
     texts: &[Option<String>],
     theirs: Theirs<'_>,
 ) -> (Result<Rows, Failure>, bool) {
+    let is_kept = theirs.has_one_plan
+        && theirs.written.is_none()
+        && !texts.is_empty()
+        && !connection.is_in_transaction()
+        && pool.keeps_statements();
     let (ran, is_there) = match theirs.sets() {
-        None => (connection.query(sql, texts).await, true),
+        None if is_kept => (connection.query_kept(pool, sql, texts, theirs.keeps_bytes).await, true),
+        None => (connection.query_as(sql, texts, theirs.keeps_bytes).await, true),
         Some(_) => Box::pin(connection.query_of(&pool.places, sql, texts, theirs)).await,
     };
     if let Some(Text { leaves, .. }) = theirs.written {
@@ -2459,7 +2680,8 @@ async fn typed_texts(
 
 /// Runs a statement and hands its rows over a bunch at a time, as they arrive. The connection is the one of
 /// the statement until its last row was read. The statement is sent the way `pg-query-stream` sends one :
-/// parsed and bound, also without values.
+/// parsed and bound, also without values. With a `form` the rows are written as JSON straight from their bytes, unless the
+/// connection is somebody's : then they are read ahead as values, or a bunch at a time.
 ///
 /// # Errors
 ///
@@ -2470,56 +2692,129 @@ async fn stream(
     values: Vec<Option<String>>,
     typed: Option<Vec<Bson>>,
     theirs: Theirs<'_>,
-    to_utc: fn(i64) -> i64,
-) -> Outcome<Bunches> {
+    (to_utc, form): (fn(i64) -> i64, Option<Form>),
+) -> Outcome<Arriving> {
     let looks = held::Statement { sender: theirs.inside.sender, sql: &sql, written: None, is_long: true };
     let (place, found) = match held::place_of(&*pool, looks).await? {
         PlaceOf::Any(place, found) => (OwnPlace::of(&pool, place), found),
         PlaceOf::Theirs(own) => {
             theirs.inside.is_noted();
-            return Ok(stream_inside(own, sql, values, typed, to_utc));
+            return Ok(Arriving::Values(stream_inside(own, sql, values, typed, to_utc)));
         }
     };
     let sender = theirs.sender;
     let (connection, was_idle) = pool.connection(sender, On::Waited(found)).await.map_err(exception)?;
     let wanted = connection.carried.wanted(sender);
-    let (feed, bunches) = rows::channel();
-    tokio::spawn(async move {
-        let _place = place;
-        let mut connection = connection;
-        let Some(turn) = feed.turn().await else {
-            pool.give_back(connection);
-            return;
-        };
-        let mut reading = Reading { columns: Vec::new(), names: HashMap::new(), pool: Arc::clone(&pool), to_utc };
-        // A connection which waited in the pool can have been closed meanwhile : one more try on a new one,
-        // as long as nothing came back.
-        let mut first = reading.begin(&mut connection, &sql, &values, typed.as_deref()).await;
-        if was_idle && matches!(first, Err(Failure::Io(_))) {
-            match pool.connection(sender, On::New).await {
-                Ok((fresh, _)) => {
-                    connection = fresh;
-                    first = reading.begin(&mut connection, &sql, &values, typed.as_deref()).await;
-                }
-                Err(failure) => return turn.fail(exception(failure)),
-            }
+    let reading = Reading { has_one_plan: theirs.has_one_plan, ..Reading::of(&pool, to_utc) };
+    let source = Source { reading, sql, values, typed, sender, place, connection, was_idle };
+    Ok(match (form, wanted) {
+        (Some(form), None) => {
+            Arriving::Written(source.hands_over(AsJson { written: rows::Written::default(), form }), form)
         }
-        match reading.rows(&mut connection, first, &feed, turn).await {
-            // The answer was read to its end : the connection is ready for the next statement.
-            Ended::Ready => {
-                if let (Some(leaves), _) = pool.functions.called_by(&sql) {
-                    connection.goes_with(&pool, &leaves);
-                }
-                pool.give_back(connection);
-            }
-            // The server still sends rows, or the connection is broken.
-            Ended::Unread => connection.close(),
-        }
-    });
-    Ok(match wanted {
-        Some(wanted) => things::hurried(bunches, wanted),
-        None => bunches,
+        (None, None) => Arriving::Values(source.hands_over(Bunch::new())),
+        (_, Some(wanted)) => Arriving::Values(things::hurried(source.hands_over(Bunch::new()), wanted)),
     })
+}
+
+/// A statement whose rows are to be read as they arrive, and the connection it runs on.
+struct Source {
+    reading: Reading,
+    sql: String,
+    values: Vec<Option<String>>,
+    typed: Option<Vec<Bson>>,
+    sender: Option<Sender>,
+    /// The place of the statement in its pool, until its last row was read.
+    place: OwnPlace<Pool>,
+    connection: Connection,
+    was_idle: bool,
+}
+
+impl Source {
+    /// Runs the statement in a task of its own, which hands its rows over as `collects` makes them.
+    fn hands_over<C: Collects>(self, collects: C) -> Bunches<C::Rows> {
+        let (feed, bunches) = rows::channel();
+        tokio::spawn(async move {
+            // (All of it is the task's : a field nothing names here would stay behind, and the place in the pool be given back
+            // while the statement runs.)
+            let Self { mut reading, sql, values, typed, sender, place: _place, mut connection, was_idle } = self;
+            let pool = Arc::clone(&reading.pool);
+            let Some(turn) = feed.turn().await else {
+                pool.give_back(connection);
+                return;
+            };
+            // A connection which waited in the pool can have been closed meanwhile : one more try on a new one,
+            // as long as nothing came back.
+            let mut first = reading.begin(&mut connection, &sql, &values, typed.as_deref()).await;
+            if was_idle && matches!(first, Err(Failure::Io(_))) {
+                match pool.connection(sender, On::New).await {
+                    Ok((fresh, _)) => {
+                        connection = fresh;
+                        first = reading.begin(&mut connection, &sql, &values, typed.as_deref()).await;
+                    }
+                    Err(failure) => return turn.fail(exception(failure)),
+                }
+            }
+            match reading.rows(&mut connection, &sql, first, (&feed, turn), collects).await {
+                // The answer was read to its end : the connection is ready for the next statement.
+                Ended::Ready => {
+                    if let (Some(leaves), _) = pool.functions.called_by(&sql) {
+                        connection.goes_with(&pool, &leaves);
+                    }
+                    pool.give_back(connection);
+                }
+                // The server still sends rows, or the connection is broken.
+                Ended::Unread => connection.close(),
+            }
+        });
+        bunches
+    }
+}
+
+/// What collects the rows of a statement as they arrive, a bunch at a time.
+trait Collects: Send + 'static {
+    type Rows: rows::Counted + Send + 'static;
+
+    /// Adds a row. `true` once the bunch is complete.
+    fn adds(&mut self, reading: &Reading, row: &DataRowBody) -> Outcome<bool>;
+
+    /// The rows collected so far, leaving the bunch empty.
+    fn taken(&mut self) -> Self::Rows;
+}
+
+impl Collects for Bunch {
+    type Rows = Vec<Bson>;
+
+    fn adds(&mut self, reading: &Reading, row: &DataRowBody) -> Outcome<bool> {
+        Ok(self.add(reading.object(row)?))
+    }
+
+    fn taken(&mut self) -> Vec<Bson> {
+        self.take()
+    }
+}
+
+/// Rows written as JSON of a form, straight from the bytes of each.
+struct AsJson {
+    written: rows::Written,
+    form: Form,
+}
+
+impl Collects for AsJson {
+    type Rows = rows::Written;
+
+    fn adds(&mut self, reading: &Reading, row: &DataRowBody) -> Outcome<bool> {
+        let json = &mut self.written.json;
+        match reading.columns.keys() {
+            Some(keys) => write_row(json, row, (&reading.columns, keys), &reading.names, self.form, reading.to_utc)?,
+            // (Two columns with the same name, or one named as an index of a list : the object says how that is written.)
+            None => write_as(json, &reading.object(row)?, self.form),
+        }
+        Ok(self.written.ended_row())
+    }
+
+    fn taken(&mut self) -> rows::Written {
+        std::mem::take(&mut self.written)
+    }
 }
 
 /// [`stream`] in the transaction its sender is in. The server is asked for a bunch at a time : whoever takes the rows can send
@@ -2537,7 +2832,7 @@ fn stream_inside(
     tokio::spawn(async move {
         let (mut turn, mut connection) = *own;
         let (later, pool) = (turn.later(), Arc::clone(turn.pool()));
-        let mut reading = Reading { columns: Vec::new(), names: HashMap::new(), pool, to_utc };
+        let mut reading = Reading::of(&pool, to_utc);
         let mut asked = reading.opens(&mut connection, &sql, &values, typed.as_deref(), &portal).await;
         loop {
             let read = match asked {
@@ -2586,24 +2881,44 @@ enum Ended {
 
 /// A statement whose rows are being read.
 struct Reading {
-    columns: Vec<Column>,
+    columns: Arc<Columns>,
     /// The names of the types of extensions of the columns ([`Named`]).
     names: HashMap<u32, Named>,
     pool: Arc<Pool>,
     to_utc: fn(i64) -> i64,
+    /// See [`Theirs`].
+    has_one_plan: bool,
 }
 
 impl Reading {
+    fn of(pool: &Arc<Pool>, to_utc: fn(i64) -> i64) -> Self {
+        let (pool, names) = (Arc::clone(pool), HashMap::new());
+        Self { columns: Arc::default(), names, pool, to_utc, has_one_plan: false }
+    }
+
     /// Sends the statement and gives the first message of its answer. With `typed` values, the texts of the
     /// values are made for the types of their parameters first ([`typed_texts`]).
     async fn begin(
-        &self,
+        &mut self,
         connection: &mut Connection,
         sql: &str,
         values: &[Option<String>],
         typed: Option<&[Bson]>,
     ) -> Result<Message, Failure> {
-        self.sends(connection, sql, values, typed, ("", 0)).await?;
+        let is_kept = self.has_one_plan
+            && typed.is_none()
+            && !values.is_empty()
+            && self.pool.keeps_statements()
+            && self.pool.functions.called_by(sql).0.is_none();
+        if !is_kept {
+            self.sends(connection, sql, values, typed, ("", 0)).await?;
+            return connection.next_message().await;
+        }
+        let pool = Arc::clone(&self.pool);
+        if let Some(columns) = connection.begins_kept(&pool, sql, values).await? {
+            self.columns = columns;
+            self.learn_names().await;
+        }
         connection.next_message().await
     }
 
@@ -2644,7 +2959,7 @@ impl Reading {
         let mut failure = None;
         loop {
             match connection.next_message().await? {
-                Message::RowDescription(body) => self.has_columns(&body),
+                Message::RowDescription(body) => self.columns = Columns::said(&body)?,
                 Message::DataRow(body) => found.push(body),
                 Message::PortalSuspended => is_more = true,
                 Message::ErrorResponse(body) => failure = Some(server_error(body.fields())),
@@ -2664,15 +2979,6 @@ impl Reading {
         Ok((rows.map_err(is_special)?, is_more))
     }
 
-    /// The columns of the rows which come next.
-    fn has_columns(&mut self, body: &postgres_protocol::message::backend::RowDescriptionBody) {
-        let mut fields = body.fields();
-        self.columns.clear();
-        while let Ok(Some(field)) = fields.next() {
-            self.columns.push(Column { name: field.name().to_owned(), type_oid: field.type_oid() });
-        }
-    }
-
     /// Learns the names of the types of extensions the columns have, on a connection of its own : the one of the
     /// rows is busy with them. A name which can not be learnt leaves the column a text.
     async fn learn_names(&mut self) {
@@ -2686,27 +2992,35 @@ impl Reading {
         self.names = self.pool.names_of(self.columns.iter().map(|column| column.type_oid));
     }
 
-    /// Reads the answer, starting with its `first` message, and hands the rows over.
-    async fn rows<'a>(
+    /// Reads the answer to a statement, starting with its `first` message, and hands the rows over as `collects` makes them.
+    async fn rows<'a, C: Collects>(
         &mut self,
         connection: &mut Connection,
+        sql: &str,
         first: Result<Message, Failure>,
-        feed: &'a Feed,
-        mut turn: Turn<'a>,
+        (feed, mut turn): (&'a Feed<C::Rows>, Turn<'a, C::Rows>),
+        mut collects: C,
     ) -> Ended {
-        let mut bunch = Bunch::new();
         let mut failure: Option<Thrown> = None;
         let mut message = first;
         loop {
             match message {
                 Ok(Message::RowDescription(body)) => {
-                    self.has_columns(&body);
+                    match Columns::said(&body) {
+                        Ok(columns) => self.columns = columns,
+                        Err(broken) => {
+                            turn.fail(exception(broken.into()));
+                            return Ended::Unread;
+                        }
+                    }
+                    // (Of a statement the connection keeps.)
+                    connection.statements.has_columns(sql, &self.columns);
                     self.learn_names().await;
                 }
-                Ok(Message::DataRow(body)) if failure.is_none() => match self.object(&body) {
-                    Ok(row) => {
-                        if bunch.add(row) {
-                            turn.give(bunch.take());
+                Ok(Message::DataRow(body)) if failure.is_none() => match collects.adds(self, &body) {
+                    Ok(is_complete) => {
+                        if is_complete {
+                            turn.give(collects.taken());
                             let Some(next) = feed.turn().await else { return Ended::Unread };
                             turn = next;
                         }
@@ -2728,18 +3042,18 @@ impl Reading {
         }
         match failure {
             Some(thrown) => turn.fail(thrown),
-            None => turn.give(bunch.into_rows()),
+            None => turn.give(collects.taken()),
         }
         Ended::Ready
     }
 
     /// A row as an object, each column read by its type.
-    fn object(&self, body: &postgres_protocol::message::backend::DataRowBody) -> Outcome<Bson> {
+    fn object(&self, body: &DataRowBody) -> Outcome<Bson> {
         let broken = || Thrown::exception("The answer of the server could not be read.");
         let buffer = body.buffer();
         let mut ranges = body.ranges();
         let mut object = Document::new();
-        for column in &self.columns {
+        for column in self.columns.iter() {
             let Some(range) = ranges.next().map_err(|_| broken())? else { break };
             let value = match range {
                 None => Bson::Null,
@@ -2775,6 +3089,114 @@ pub fn objects(found: Rows, to_utc: impl Fn(i64) -> i64 + Copy) -> Outcome<Vec<B
         rows.push(Bson::Document(object));
     }
     Ok(rows)
+}
+
+/// The values of a row as the texts the server sent, `None` for `NULL`.
+fn texts_of_row(body: &DataRowBody, columns: usize) -> std::io::Result<Vec<Option<String>>> {
+    let buffer = body.buffer();
+    let mut ranges = body.ranges();
+    let mut row = Vec::with_capacity(columns);
+    while let Some(range) = ranges.next()? {
+        row.push(range.map(|range| String::from_utf8_lossy(&buffer[range]).into_owned()));
+    }
+    Ok(row)
+}
+
+/// The rows the server sent ([`Rows::sent`]) as a JSON list of this form : what [`objects`] and [`super::sql::rendered`] make
+/// of them, written straight from the bytes of each row. Columns with the same name, or a name which is an index of an
+/// array, make an object as before (the last value wins, JavaScript lists such names first).
+///
+/// # Errors
+///
+/// [`Thrown::NotDone`] for a column of a type which is not read here yet, and a row which can not be read.
+fn written_out(mut found: Rows, form: Form, to_utc: impl Fn(i64) -> i64 + Copy) -> Outcome<crate::response::Rendered> {
+    let broken = || Thrown::exception("The answer of the server could not be read.");
+    let sent = std::mem::take(&mut found.sent);
+    let columns = Arc::clone(&found.columns);
+    let Some(names) = columns.keys() else {
+        let many = columns.len();
+        found.rows = sent.iter().map(|row| texts_of_row(row, many)).collect::<Result<_, _>>().map_err(|_| broken())?;
+        return Ok(super::sql::rendered(objects(found, to_utc)?, form));
+    };
+    let bytes: usize = sent.iter().map(|row| row.buffer().len()).sum();
+    let of_names: usize = names.iter().map(|name| name.len() + 3).sum();
+    let mut json = Vec::with_capacity(bytes + sent.len() * (of_names + 2) + 2);
+    json.push(b'[');
+    for (count, row) in sent.iter().enumerate() {
+        if count > 0 {
+            json.push(b',');
+        }
+        write_row(&mut json, row, (&columns, names), &found.names, form, to_utc)?;
+    }
+    json.push(b']');
+    Ok(crate::response::Rendered { json, rows: sent.len(), tagged: None })
+}
+
+/// Writes a row the server sent as a JSON object of this form, straight from its bytes. `keys` : the names of its columns
+/// ([`Columns::keys`]).
+///
+/// # Errors
+///
+/// See [`written_out`].
+fn write_row(
+    json: &mut Vec<u8>,
+    row: &DataRowBody,
+    (columns, keys): (&Columns, &[Vec<u8>]),
+    names: &HashMap<u32, Named>,
+    form: Form,
+    to_utc: impl Fn(i64) -> i64 + Copy,
+) -> Outcome<()> {
+    let broken = || Thrown::exception("The answer of the server could not be read.");
+    let buffer = row.buffer();
+    let mut ranges = row.ranges();
+    json.push(b'{');
+    for (index, (column, key)) in columns.iter().zip(keys).enumerate() {
+        let Some(range) = ranges.next().map_err(|_| broken())? else { break };
+        if index > 0 {
+            json.push(b',');
+        }
+        json.extend_from_slice(key);
+        let Some(range) = range else {
+            json.extend_from_slice(b"null");
+            continue;
+        };
+        let value = buffer.get(range).ok_or_else(broken)?;
+        write_value(json, column.type_oid, value, names, form, to_utc)
+            .map_err(|_| Thrown::NotDone("PostgreSQL column of a special type"))?;
+    }
+    json.push(b'}');
+    Ok(())
+}
+
+/// Writes a value as JSON of this form.
+fn write_as(json: &mut Vec<u8>, value: &Bson, form: Form) {
+    match form {
+        Form::Json => am_value::json::write_bson(json, value),
+        Form::Tagged => am_sandbox::value::write(json, value),
+    }
+}
+
+/// Writes the value of a column as JSON of this form : as [`column_value`] reads it, and the common kinds without a value made
+/// of them.
+fn write_value(
+    json: &mut Vec<u8>,
+    type_oid: u32,
+    value: &[u8],
+    names: &HashMap<u32, Named>,
+    form: Form,
+    to_utc: impl Fn(i64) -> i64 + Copy,
+) -> Result<(), am_sql::postgres::Unsupported> {
+    if am_sql::postgres::is_integer(type_oid) && super::sql::is_plain_integer(value) {
+        json.extend_from_slice(value);
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(value);
+    if am_sql::postgres::is_text(type_oid) {
+        am_value::json::write_string(json, &text);
+        return Ok(());
+    }
+    write_as(json, &column_value(type_oid, &text, names, to_utc)?, form);
+    Ok(())
 }
 
 /// The value of a column from its text : by the type of the column, the type of an extension by its name
@@ -3229,7 +3651,7 @@ async fn exchange(
         }
     }
     for (at, (sql, values)) in sent.iter().enumerate() {
-        pipelined(&mut out, sql, values, ways.get(at).unwrap_or(&Way::Unnamed))?;
+        pipelined(&mut out, sql, values, ways.get(at).unwrap_or(&Way::Unnamed), true)?;
     }
     frontend::sync(&mut out);
     connection.write(&out).await?;
@@ -3243,13 +3665,7 @@ async fn exchange(
         match connection.next_message().await? {
             Message::ParseComplete => parsed += 1,
             Message::BindComplete => bound += 1,
-            Message::RowDescription(body) => {
-                let mut fields = body.fields();
-                current.columns.clear();
-                while let Ok(Some(field)) = fields.next() {
-                    current.columns.push(Column { name: field.name().to_owned(), type_oid: field.type_oid() });
-                }
-            }
+            Message::RowDescription(body) => current.columns = Columns::said(&body)?,
             Message::DataRow(body) => {
                 let buffer = body.buffer();
                 let mut ranges = body.ranges();
@@ -3421,8 +3837,14 @@ async fn rollback_on(connection: &mut Connection) -> bool {
 }
 
 /// One statement of a pipeline : parsed (unless it is bound to a statement the connection kept prepared, `way`), bound to
-/// its values as texts, described, executed (no `Sync`).
-fn pipelined(out: &mut BytesMut, sql: &str, values: &[Option<String>], way: &Way) -> Result<(), Failure> {
+/// its values as texts, described (`describes` : the columns of its rows are not known), executed (no `Sync`).
+fn pipelined(
+    out: &mut BytesMut,
+    sql: &str,
+    values: &[Option<String>],
+    way: &Way,
+    describes: bool,
+) -> Result<(), Failure> {
     if way.parses() {
         frontend::parse(way.name(), sql, std::iter::empty(), out)?;
     }
@@ -3449,7 +3871,9 @@ fn pipelined(out: &mut BytesMut, sql: &str, values: &[Option<String>], way: &Way
             frontend::BindError::Serialization(error) => error.into(),
         });
     }
-    frontend::describe(b'P', "", out)?;
+    if describes {
+        frontend::describe(b'P', "", out)?;
+    }
     frontend::execute("", 0, out)?;
     Ok(())
 }
@@ -3474,6 +3898,123 @@ mod tests {
             request.insert("indexTypePostgreSQL", kind);
         }
         request
+    }
+
+    /// A row as the server sends it.
+    fn sent_row(values: &[Option<&[u8]>]) -> DataRowBody {
+        let mut out = vec![b'D', 0, 0, 0, 0];
+        out.extend(u16::try_from(values.len()).unwrap().to_be_bytes());
+        for value in values {
+            match value {
+                None => out.extend((-1_i32).to_be_bytes()),
+                Some(value) => {
+                    out.extend(i32::try_from(value.len()).unwrap().to_be_bytes());
+                    out.extend(*value);
+                }
+            }
+        }
+        let length = u32::try_from(out.len() - 1).unwrap().to_be_bytes();
+        out[1..5].copy_from_slice(&length);
+        match Message::parse(&mut BytesMut::from(out.as_slice())).unwrap() {
+            Some(Message::DataRow(row)) => row,
+            _ => panic!("no row"),
+        }
+    }
+
+    /// The rows of a column of each type, written both ways : from their bytes, and from the values made of them.
+    #[test]
+    fn rows_are_written_from_their_bytes_as_from_their_values() {
+        let kolkata = |millis: i64| millis - 19_800_000;
+        let both = |columns: &[(&str, u32)], rows: &[Vec<Option<&[u8]>>], form: Form| {
+            let names = HashMap::from([
+                (16_400, Named { name: "vector".to_owned(), items: None }),
+                (16_401, Named { name: "citext".to_owned(), items: None }),
+            ]);
+            let columns: Vec<Column> = columns
+                .iter()
+                .map(|(name, type_oid)| Column { name: (*name).to_owned(), type_oid: *type_oid })
+                .collect();
+            let sent: Vec<DataRowBody> = rows.iter().map(|row| sent_row(row)).collect();
+            let texts = sent.iter().map(|row| texts_of_row(row, columns.len()).unwrap()).collect();
+            let of = |columns: &Vec<Column>| Arc::new(columns.iter().cloned().collect::<Columns>());
+            let as_values = Rows { columns: of(&columns), rows: texts, names: names.clone(), ..Rows::default() };
+            let as_bytes = Rows { columns: of(&columns), sent, names, ..Rows::default() };
+            let expected = objects(as_values, kolkata).map(|rows| super::super::sql::rendered(rows, form));
+            let written = written_out(as_bytes, form, kolkata);
+            match (expected, written) {
+                (Ok(expected), Ok(written)) => {
+                    let (expected_json, json) =
+                        (String::from_utf8(expected.json).unwrap(), String::from_utf8(written.json).unwrap());
+                    assert_eq!(json, expected_json);
+                    assert_eq!(written.rows, expected.rows);
+                    Some(json)
+                }
+                (Err(Thrown::NotDone(expected)), Err(Thrown::NotDone(written))) => {
+                    assert_eq!(written, expected);
+                    None
+                }
+                (expected, written) => panic!("{expected:?} but {written:?}"),
+            }
+        };
+        let texts: [&[u8]; 24] = [
+            b"",
+            b"0",
+            b"-0",
+            b"7",
+            b"-12",
+            b"007",
+            b"9007199254740993",
+            b"123456789012345",
+            b"1234567890123456",
+            b"1.50",
+            b"NaN",
+            b"Infinity",
+            b"t",
+            b"f",
+            "h\u{e9}llo \"w\\ \n \u{1f600}".as_bytes(),
+            b"\xff\xfe",
+            b"2006-02-15 04:34:00.33",
+            b"2022-10-30",
+            b"infinity",
+            b"{\"a\": [1, 2.0, null]}",
+            b"{1,2,NULL}",
+            b"{t,f}",
+            b"\\x00ff",
+            b"(1.5,2)",
+        ];
+        let types = (0..5_000).chain([16_400, 16_401, 99_999]);
+        let mut written = 0;
+        for type_oid in types {
+            for text in texts {
+                for form in [Form::Json, Form::Tagged] {
+                    written += usize::from(both(&[("a", type_oid)], &[vec![Some(text)], vec![None]], form).is_some());
+                }
+            }
+        }
+        assert!(written > 200_000, "{written}");
+        // The rows of a table, and names which make an object of another form.
+        let customer: Vec<Option<&[u8]>> =
+            vec![Some(b"2"), Some(b"NICK"), None, Some(b"1123456789"), Some(b"2006-02-15 04:34:00.33")];
+        let columns =
+            [("customer_id", 23), ("first \"name\"", 1043), ("last_name", 1043), ("phone", 20), ("last_update", 1114)];
+        assert_eq!(
+            both(&columns, &[customer.clone(), customer.clone()], Form::Json).unwrap().split("},{").next().unwrap(),
+            r#"[{"customer_id":2,"first \"name\"":"NICK","last_name":null,"phone":1123456789,"last_update":"2006-02-14T23:04:00.330Z""#
+        );
+        for names in [["a", "a", "b", "c", "d"], ["b", "1", "0", "a", "c"], ["a", "b", "c", "d", "a"]] {
+            let columns: Vec<(&str, u32)> =
+                names.iter().zip(columns).map(|(name, (_, type_oid))| (*name, type_oid)).collect();
+            both(&columns, std::slice::from_ref(&customer), Form::Json).unwrap();
+            both(&columns, std::slice::from_ref(&customer), Form::Tagged).unwrap();
+        }
+        assert_eq!(both(&columns, &[], Form::Json).as_deref(), Some("[]"));
+        assert_eq!(both(&[], &[vec![]], Form::Json).as_deref(), Some("[{}]"));
+        // More columns than are held against each other one by one.
+        let many: Vec<String> = (0..70).map(|index| format!("c{}", if index == 69 { 3 } else { index })).collect();
+        for count in [69, 70] {
+            let columns: Vec<(&str, u32)> = many[..count].iter().map(|name| (name.as_str(), 23)).collect();
+            both(&columns, &[vec![Some(b"5".as_slice()); count]], Form::Json).unwrap();
+        }
     }
 
     /// The server writes its answers to the first statements before it reads the last ones, and little fits between the two.

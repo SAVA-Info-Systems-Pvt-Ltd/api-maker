@@ -1690,7 +1690,7 @@ fn write_text(json: &mut Vec<u8>, column: &Column, bytes: &[u8], form: Form) -> 
         | ColumnType::MYSQL_TYPE_INT24
         | ColumnType::MYSQL_TYPE_YEAR
         | ColumnType::MYSQL_TYPE_LONGLONG
-            if is_plain_integer(bytes) =>
+            if super::sql::is_plain_integer(bytes) =>
         {
             json.extend_from_slice(bytes);
             return true;
@@ -1724,16 +1724,6 @@ fn write_text(json: &mut Vec<u8>, column: &Column, bytes: &[u8], form: Form) -> 
         _ => {}
     }
     false
-}
-
-/// Whether the text of a whole number is the JSON JavaScript writes for it : no sign but `-`, no zero in front,
-/// not `-0`, and few enough digits for a double to hold it exactly.
-fn is_plain_integer(text: &[u8]) -> bool {
-    let digits = text.strip_prefix(b"-").unwrap_or(text);
-    !digits.is_empty()
-        && digits.len() <= 15
-        && digits.iter().all(u8::is_ascii_digit)
-        && (digits[0] != b'0' || (digits.len() == 1 && digits.len() == text.len()))
 }
 
 /// Runs a statement and hands its rows over a bunch at a time, as they arrive. The connection is the one of

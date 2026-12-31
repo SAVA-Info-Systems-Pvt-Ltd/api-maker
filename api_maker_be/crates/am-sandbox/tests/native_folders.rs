@@ -63,7 +63,7 @@ async fn answer(native: &Native, runtime: &str, code: &str) -> Bson {
     let job = Job {
         admin: ADMIN.to_owned(),
         admin_path: "test".to_owned(),
-        codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: code.to_owned(), ..Code::default() }],
+        codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: code.into(), ..Code::default() }],
         res: doc! { "errors": [] },
         ..Job::default()
     };

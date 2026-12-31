@@ -775,7 +775,7 @@ fn code_of(scheduler: &Document, user: &Bson) -> CodeToRun {
     CodeToRun {
         code: Code {
             api_category: ApiCategory::Schedulers.name().to_owned(),
-            code: text,
+            code: text.into(),
             hash: Some(hash),
             source_map: None,
             kind: None,

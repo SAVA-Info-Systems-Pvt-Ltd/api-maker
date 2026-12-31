@@ -154,9 +154,19 @@ pub async fn serve_with(
         Some(listener) => Server::private(Arc::clone(&state), listener)
             .map_err(|error| format!("unable to listen on the private port {port}: {error}"))?,
         None => {
-            Server::bind(Arc::clone(&state)).map_err(|error| format!("unable to listen on port {port}: {error}"))?
+            let mut waiting = crate::own_port::Waiting::new(port);
+            loop {
+                match Server::bind(Arc::clone(&state)) {
+                    Ok(server) => break server,
+                    Err(error) if waiting.again(&error).await => {}
+                    Err(error) => return Err(format!("unable to listen on port {port}: {error}").into()),
+                }
+            }
         }
     };
+    if public {
+        crate::own_port::keep(port);
+    }
     // The panel stops accepting when the server does : its socket is kept for the next program of a restart.
     let (panel_stop, panel_stopped) = tokio::sync::oneshot::channel::<()>();
     let panel = panel.map(|panel| {

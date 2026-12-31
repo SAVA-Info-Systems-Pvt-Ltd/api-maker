@@ -129,7 +129,7 @@ pub(super) async fn tables_of(
 ) -> Outcome<Option<LiveTables>> {
     let (Some(driver), Some(asked)) = (engine.sql(), questions(engine.name(), database)) else { return Ok(None) };
     let rows = |sql: &str| {
-        let built = Built { sql: sql.to_owned(), values: asked.values.clone() };
+        let built = Built { sql: sql.to_owned(), values: asked.values.clone(), ..Built::default() };
         async move {
             let rows = driver.rows(app, am, &built).await?;
             Ok::<Vec<Document>, crate::error::Thrown>(

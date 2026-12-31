@@ -360,7 +360,7 @@ async fn catalog_rows(app: &App, am: &AmData, engine: &Arc<dyn Engine>, queries:
     let mut rows = Rows::new();
     let mut first_error = None;
     for query in queries {
-        let built = am_sql::Built { sql: query.sql.clone(), values: Vec::new() };
+        let built = am_sql::Built { sql: query.sql.clone(), ..am_sql::Built::default() };
         match driver.rows(app, am, &built).await {
             Ok(found) => {
                 let found = found.into_iter().filter_map(|row| match row {

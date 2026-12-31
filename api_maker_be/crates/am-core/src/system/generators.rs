@@ -308,9 +308,9 @@ async fn by_code(
     let run = CodeToRun {
         code: Code {
             api_category: category.to_owned(),
-            code: text.to_owned(),
+            code: text.into(),
             hash: None,
-            source_map: generator.get_str(code_of.replace("JS", "Map")).ok().map(str::to_owned),
+            source_map: generator.get_str(code_of.replace("JS", "Map")).ok().map(Into::into),
             kind: None,
             name: None,
             source_file: None,

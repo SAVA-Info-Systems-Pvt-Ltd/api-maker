@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{AgentOf, Called, Calls, Code, Error, Job, KeptList, Ran, There, VERSION, Wrong, value};
+use crate::{AgentOf, Called, Calls, Code, Error, Job, KeptList, Ran, Text, There, VERSION, Wrong, value};
 
 /// The buffer frames are read through.
 const READ_BUFFER: usize = 64 * 1024;
@@ -232,36 +232,34 @@ struct Sent {
     next: u32,
 }
 
-/// A piece of code which went, and the number it went with.
+/// A piece of code which went, and the number it went with. (Its text and its source map are the ones of the code, not
+/// copies of them.)
 struct Named {
     admin: Box<str>,
-    code: Box<str>,
-    map: Option<Box<str>>,
+    code: Text,
+    map: Option<Text>,
     number: u32,
 }
 
 impl Sent {
-    /// What a piece of code of an account is known by : a hash of its account, its text and its source map. Made
-    /// before the lock of what was sent is taken : a text can be long.
+    /// What a piece of code of an account is known by : a hash of its account, its text and its source map. Neither the
+    /// text nor its map is read for it ([`Text`]).
     fn hash(admin: &str, code: &Code) -> u64 {
-        foldhash::fast::FixedState::default().hash_one((admin, code.code.as_str(), code.source_map.as_deref()))
+        foldhash::fast::FixedState::default().hash_one((admin, &code.code, &code.source_map))
     }
 
-    /// The number of a piece of code of an account, and whether it goes with it for the first time. `hash` is what
-    /// it is known by ([`Sent::hash`]).
-    fn number(&mut self, hash: u64, admin: &str, code: &Code) -> (u32, bool) {
-        let named = self.known.entry(hash).or_default();
-        let same = |named: &&Named| {
-            &*named.admin == admin && *named.code == *code.code && named.map.as_deref() == code.source_map.as_deref()
-        };
+    /// The number of a piece of code of an account, and whether it goes with it for the first time.
+    fn number(&mut self, admin: &str, code: &Code) -> (u32, bool) {
+        let named = self.known.entry(Self::hash(admin, code)).or_default();
+        let same = |named: &&Named| named.code == code.code && named.map == code.source_map && &*named.admin == admin;
         if let Some(found) = named.iter().find(same) {
             return (found.number, false);
         }
         self.next += 1;
         named.push(Named {
             admin: admin.into(),
-            code: code.code.as_str().into(),
-            map: code.source_map.as_deref().map(Into::into),
+            code: code.code.clone(),
+            map: code.source_map.clone(),
             number: self.next,
         });
         self.count += 1;
@@ -592,7 +590,7 @@ impl Link {
     /// code asks with it, without a frame.
     #[must_use]
     pub fn calls_of(&self, run: u64) -> Option<Arc<dyn Calls>> {
-        self.runs.lock().get(&run).map(|pending| Arc::clone(&pending.calls))
+        calls_of(&self.runs, run)
     }
 
     /// Starts the agent of the runner : hands it what the backend is started with (`brief`, JSON) and what its
@@ -726,12 +724,11 @@ impl Link {
         let mut numbers = Vec::new();
         let mut first = None;
         if !whole {
-            let hashes: Vec<u64> = job.codes.iter().map(|code| Sent::hash(&job.admin, code)).collect();
             let mut sent = self.sent.lock();
             if sent.count >= MOST_NAMED {
                 sent.forget();
             }
-            numbers = job.codes.iter().zip(hashes).map(|(code, hash)| sent.number(hash, &job.admin, code)).collect();
+            numbers = job.codes.iter().map(|code| sent.number(&job.admin, code)).collect();
             if numbers.iter().any(|&(_, goes)| goes) {
                 first = Some(sent);
             }
@@ -864,12 +861,14 @@ impl Ears {
                 return;
             }
             Some(("call", id)) => {
-                let (runs, asker, upstream, held) =
-                    (Arc::clone(runs), asker.clone(), Arc::clone(upstream), Arc::clone(held));
+                // Whose call it is is looked up now, in the order of the frames : the next one can be the answer of its run,
+                // when the code did not wait for the call, and the run is forgotten then.
+                let calls = run_of_call(&frame).and_then(|run| calls_of(runs, run));
+                let (asker, upstream, held) = (asker.clone(), Arc::clone(upstream), Arc::clone(held));
                 // Calls of one run can wait for each other (`Promise.all`) : each is answered on its own.
                 self.runtime.spawn(async move {
                     match object_of(&frame) {
-                        Ok(message) => answer_call(id, message, &runs, asker, &upstream, &held).await,
+                        Ok(message) => answer_call(id, message, calls, asker, &upstream, &held).await,
                         Err(unread) => refuse_call(id, &unread, &asker),
                     }
                 });
@@ -905,9 +904,9 @@ impl Ears {
                 let _ = pending.done.send(Arrived::Read(message));
             }
             "call" => {
-                let (runs, asker, upstream, held) =
-                    (Arc::clone(runs), asker.clone(), Arc::clone(upstream), Arc::clone(held));
-                self.runtime.spawn(async move { answer_call(id, message, &runs, asker, &upstream, &held).await });
+                let calls = calls_of(runs, number(message.get("run")));
+                let (asker, upstream, held) = (asker.clone(), Arc::clone(upstream), Arc::clone(held));
+                self.runtime.spawn(async move { answer_call(id, message, calls, asker, &upstream, &held).await });
             }
             // What the runner did for the backend.
             "told" => {
@@ -970,11 +969,17 @@ impl Ears {
     }
 }
 
-/// Answers a call of the code of a run, or what the agent of the runner asks of the backend.
+/// What answers the calls of a run which is not over.
+fn calls_of(runs: &Runs, run: u64) -> Option<Arc<dyn Calls>> {
+    runs.lock().get(&run).map(|pending| Arc::clone(&pending.calls))
+}
+
+/// Answers a call of the code of a run, or what the agent of the runner asks of the backend. `of_run` : what answers the
+/// calls of its run, which was there when the call came.
 async fn answer_call(
     id: u64,
     mut message: Document,
-    runs: &Runs,
+    of_run: Option<Arc<dyn Calls>>,
     asker: Asker,
     upstream: &Upstream,
     held: &AtomicBool,
@@ -988,8 +993,6 @@ async fn answer_call(
         let _ = post(&asker.outbox, result_message(id, &told));
         return;
     }
-    let run = number(message.get("run"));
-    let of_run = runs.lock().get(&run).map(|pending| Arc::clone(&pending.calls));
     // What an agent asks of the backend belongs to no run of the backend, or to one which is over already (what a
     // request leaves behind its answer).
     let by_agent = api.starts_with(ASKED_BY_AGENT);
@@ -1204,13 +1207,33 @@ pub fn kind_and_id(frame: &[u8]) -> Option<(&str, u64)> {
                     .and_then(|text| text.strip_suffix(b"\""))
                     .and_then(|text| std::str::from_utf8(text).ok());
             }
-            b"id" if text.len() <= 15 && text.iter().all(u8::is_ascii_digit) => {
-                id = std::str::from_utf8(text).ok().and_then(|digits| digits.parse().ok());
-            }
+            b"id" => id = whole_number(text).or(id),
             _ => {}
         }
     }
     Some((kind?, id?))
+}
+
+/// The run a call of a runner is of. The runner of JavaScript writes it right after the id (`{"t":"call","id":5,"run":17`) ;
+/// it is found whatever the order of the members is, as [`kind_and_id`] finds the id.
+fn run_of_call(frame: &[u8]) -> Option<u64> {
+    let digits = |text: &[u8]| text.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let after_the_id = frame.strip_prefix(br#"{"t":"call","id":"#).map(|rest| &rest[digits(rest)..]);
+    if let Some(rest) = after_the_id.and_then(|rest| rest.strip_prefix(br#","run":"#))
+        && matches!(rest.get(digits(rest)), Some(b',' | b'}'))
+    {
+        return whole_number(&rest[..digits(rest)]);
+    }
+    members(frame)?.into_iter().find(|(name, _)| *name == b"run").and_then(|(_, text)| whole_number(text))
+}
+
+/// A number of a frame, as the ids of runs and calls are written.
+fn whole_number(text: &[u8]) -> Option<u64> {
+    let digits = std::str::from_utf8(text).ok()?;
+    if digits.len() > 15 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// The members of the object a frame holds, each with its value as the text it was written as : nothing is read
@@ -1830,11 +1853,11 @@ fn write_code(out: &mut Vec<u8>, code: &Code, named: Option<(u32, bool)>) {
     }
     field(out, "apiCategory", &code.api_category);
     for (name, text) in [
-        ("codeHash", &code.hash),
-        ("codeSourceMap", &code.source_map),
-        ("codeType", &code.kind),
-        ("codeName", &code.name),
-        ("sourceFile", &code.source_file),
+        ("codeHash", code.hash.as_deref()),
+        ("codeSourceMap", code.source_map.as_deref()),
+        ("codeType", code.kind.as_deref()),
+        ("codeName", code.name.as_deref()),
+        ("sourceFile", code.source_file.as_deref()),
     ] {
         // The source map goes with the code, and stays with it : the runners keep the text and the map of the code they
         // are sent with its number, nothing else.
@@ -1944,10 +1967,10 @@ mod tests {
             admin: "608ea15e890e0c4d20101a4d".to_owned(),
             admin_path: "test".to_owned(),
             codes: vec![
-                Code { api_category: "INSTANCES".to_owned(), code: "a \"b\"".to_owned(), ..Code::default() },
+                Code { api_category: "INSTANCES".to_owned(), code: "a \"b\"".into(), ..Code::default() },
                 Code {
                     api_category: "CUSTOM_APIS".to_owned(),
-                    code: "c".to_owned(),
+                    code: "c".into(),
                     hash: Some("-12".to_owned()),
                     kind: Some("post_hook".to_owned()),
                     name: Some("after".to_owned()),
@@ -2123,9 +2146,9 @@ mod tests {
     fn a_piece_of_code_goes_once_and_is_its_number_from_then_on() {
         let code = |text: &str, map: Option<&str>| Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: text.to_owned(),
+            code: text.into(),
             hash: Some("7".to_owned()),
-            source_map: map.map(str::to_owned),
+            source_map: map.map(Into::into),
             ..Code::default()
         };
         let job = |codes: Vec<Code>| Job { admin: "a".to_owned(), codes, ..Job::default() };
@@ -2134,7 +2157,7 @@ mod tests {
             let admin = job.admin.clone();
             let said = Said { category, for_answers: None, made_of: None, quiet: category.is_some() };
             String::from_utf8(run_message_with(1, job, Form::default(), said, &mut |code| {
-                Some(sent.number(Sent::hash(&admin, code), &admin, code))
+                Some(sent.number(&admin, code))
             }))
             .unwrap_or_default()
         };
@@ -2151,8 +2174,31 @@ mod tests {
         // A link which starts over names every piece anew.
         sent.forget();
         let y = code("y", None);
-        assert_eq!(sent.number(Sent::hash("a", &y), "a", &y), (5, true));
-        assert_eq!(sent.number(Sent::hash("a", &y), "a", &y), (5, false));
+        assert_eq!(sent.number("a", &y), (5, true));
+        assert_eq!(sent.number("a", &y), (5, false));
+    }
+
+    /// Code can be long, and goes with every call of its API : a link keeps no copy of it, and knows it again by the text
+    /// it is.
+    #[test]
+    fn a_link_keeps_the_very_text_of_a_piece_of_code() {
+        let long = |last: &str| Text::from(format!("{}{last}", "// a line of a long API\n".repeat(5000)));
+        let code = Code { code: long("one"), source_map: Some(long("its map")), ..Code::default() };
+        let mut sent = Sent::default();
+        assert_eq!(sent.number("a", &code), (1, true));
+        {
+            let kept = sent.known.values().flatten().next().expect("kept");
+            assert!(kept.code.is(&code.code), "no copy of the code");
+            assert!(kept.map.as_ref().zip(code.source_map.as_ref()).is_some_and(|(kept, map)| kept.is(map)));
+        }
+        // The same API read anew : its code is the text which is there already.
+        let read_anew = Code { code: long("one"), source_map: Some(long("its map")), ..Code::default() };
+        assert!(read_anew.code.is(&code.code));
+        assert_eq!(sent.number("a", &read_anew), (1, false));
+        // One letter which changed is another piece, in the code as in its map.
+        assert_eq!(sent.number("a", &Code { code: long("two"), ..code.clone() }), (2, true));
+        assert_eq!(sent.number("a", &Code { source_map: Some(long("another map")), ..code.clone() }), (3, true));
+        assert_eq!(sent.number("a", &code), (1, false));
     }
 
     #[test]
@@ -2217,7 +2263,7 @@ mod tests {
         let job = Job {
             admin: "a".to_owned(),
             admin_path: "p".to_owned(),
-            codes: vec![Code { api_category: "INSTANCES".to_owned(), code: "c".to_owned(), ..Code::default() }],
+            codes: vec![Code { api_category: "INSTANCES".to_owned(), code: "c".into(), ..Code::default() }],
             req: doc! { "body": {}, "query": { "find": { "a": 1 } }, "none": Bson::Undefined, "requestId": "r", "at": bson::DateTime::from_millis(5), "7": "seven" },
             res: doc! { "errors": [], "output": [{ "n": 1 }] },
             plain: true,
@@ -2911,7 +2957,7 @@ mod tests {
         let done = br#"{"t":"done","id":#,"req":{},"res":{"errors":[],"output":"ran"},"plain":true}"#;
         for hello in [WITH_PARTS, r#"{"t":"hello","v":1,"runtime":"fake 1","refs":true}"#] {
             let (link, mut ends) = link_to(hello).await;
-            let code = Code { api_category: "CUSTOM_APIS".to_owned(), code: "c".to_owned(), ..Code::default() };
+            let code = Code { api_category: "CUSTOM_APIS".to_owned(), code: "c".into(), ..Code::default() };
             let job_of = |body: String| Job {
                 admin: "a".to_owned(),
                 codes: vec![code.clone()],
@@ -3077,6 +3123,58 @@ mod tests {
             "{of_the_long_one}"
         );
         assert_eq!(logged.0.lock().len(), unread.len(), "nothing else was logged");
+    }
+
+    /// The calls which came, each done as it is asked.
+    #[derive(Default)]
+    struct Came(Mutex<Vec<String>>);
+
+    impl Calls for Came {
+        fn call<'a>(
+            &'a self,
+            api: &'a str,
+            args: Vec<Bson>,
+            _there: Arc<dyn There>,
+        ) -> futures_util::future::BoxFuture<'a, Called> {
+            self.0.lock().push(format!("{api} {}", args.len()));
+            Box::pin(async { Called { outcome: Ok(Bson::Boolean(true)), logs: Vec::new(), written: None } })
+        }
+    }
+
+    /// Code need not wait for a call (`g.sys.system.emitEvent(…)` without `await`) : its run ends right after it, and the runner
+    /// writes the call and the answer of the run at once. The call is of a run which was there when it came, and is done,
+    /// whatever the order is the runner writes the members of a frame in.
+    #[tokio::test]
+    async fn a_call_which_code_did_not_wait_for_is_done() {
+        let (link, mut ends) = link_to(WITH_PARTS).await;
+        let job = Job { admin: "a".to_owned(), res: doc! { "errors": [] }, plain: true, ..Job::default() };
+        for (round, call) in [
+            r##"{"t":"call","id":5,"run":#,"api":"system.emitEvent","args":["sold"]}"##,
+            r##"{"t":"call","id":5,"api":"system.emitEvent","args":["\"run\":1"],"run":#}"##,
+            r##"{"t": "call", "id": 5, "run": #, "api": "system.emitEvent", "args": ["sold"]}"##,
+            r##"{"api":"system.emitEvent","args":["sold"],"id":5,"run":#,"t":"call"}"##,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let came = Arc::new(Came::default());
+            let runner = async {
+                let run = run_of(&said(&mut ends.0).await).to_string();
+                let done = r##"{"t":"done","id":#,"req":{},"res":{"errors":[],"output":"over"},"plain":true}"##;
+                let late = r##"{"t":"call","id":6,"run":#,"api":"system.emitEvent","args":[]}"##;
+                let frames = [call, done, late].map(|frame| framed(frame.replace('#', &run).as_bytes()));
+                ends.1.write_all(&frames.concat()).await.expect("frames which are written");
+                [said(&mut ends.0).await, said(&mut ends.0).await]
+                    .map(|frame| String::from_utf8(frame).expect("a text"))
+            };
+            let (ran, mut answers) = tokio::join!(link.run(&job, came.clone(), Some(Duration::from_secs(5))), runner);
+            assert_eq!(ran.expect("a run").res.get_str("output").ok(), Some("over"), "{round}");
+            answers.sort();
+            assert_eq!(*came.0.lock(), ["system.emitEvent 1"], "{round} : {answers:?}");
+            assert_eq!(answers[0], r#"{"t":"result","id":5,"ok":true,"value":true,"logs":[]}"#, "{round}");
+            // One which code makes once its run is over (in a timer, say) belongs to nothing any more.
+            assert!(answers[1].contains("The request this call belongs to is over."), "{round} : {}", answers[1]);
+        }
     }
 
     #[tokio::test]
@@ -3317,7 +3415,7 @@ mod tests {
         let job = Job {
             admin: "a".to_owned(),
             admin_path: "p".to_owned(),
-            codes: vec![Code { api_category: "INSTANCES".to_owned(), code: "c".to_owned(), ..Code::default() }],
+            codes: vec![Code { api_category: "INSTANCES".to_owned(), code: "c".into(), ..Code::default() }],
             req: doc! { "body": { "a": 1 }, "query": { "find": {} } },
             res: doc! { "errors": [], "output": [{ "n": 1 }] },
             plain: true,
@@ -3368,7 +3466,11 @@ mod tests {
         // A long text : the frame which carries it takes longer to write than the frames which name it.
         let job = Job {
             admin: "a".to_owned(),
-            codes: vec![Code { api_category: "CUSTOM_APIS".to_owned(), code: "x".repeat(1 << 20), ..Code::default() }],
+            codes: vec![Code {
+                api_category: "CUSTOM_APIS".to_owned(),
+                code: "x".repeat(1 << 20).into(),
+                ..Code::default()
+            }],
             res: doc! { "errors": [] },
             plain: true,
             ..Job::default()

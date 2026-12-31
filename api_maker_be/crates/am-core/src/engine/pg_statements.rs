@@ -20,10 +20,20 @@
 //!   to another session) : the connection forgets its statements (every connection of the pool for the first), and a
 //!   transaction which began in that exchange runs once more, its statements parsed again ([`Stale`]) ;
 //! - a connection which is closed takes its statements with it : a new one has none.
+//!
+//! The statements of the generated APIs are sent alone, each in a transaction of its own ([`Statements::way_alone`]). Of these
+//! only the ones are kept whose rows are found the same way whatever is asked for ([`am_sql::Built::has_one_plan`] : a page of a
+//! table, the row of a key), so a plan for every value is the plan each value would get. One is kept once its connection sent it
+//! [`OFTEN`] times, for [`LIVES`] at the most : what changed in the database behind the back of API Maker (the type of a column,
+//! how large a table is) is wrong for a minute, not for as long as the connection lives. The server is not asked for the columns
+//! of a kept one again : it refuses it when these changed. Measured on 31 Dec 2026 on a server of $5 a month : a page of ten
+//! rows took PostgreSQL 70 µs of its processor in the place of 128, a row by its key 117 in the place of 193.
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::hash::BuildHasher as _;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+
+use super::postgres::Columns;
 
 /// The most statements one connection keeps prepared. The server keeps each with its parse tree and its plans, in the
 /// memory of the connection's process : PostgREST keeps every one, sqlx 100, pgjdbc 256.
@@ -33,6 +43,10 @@ pub(super) const MOST: usize = 128;
 /// its plans). A statement unlike the few an app sends (thousands of conditions in `or`), each one new, would otherwise
 /// stay there. One longer than a sixteenth of it is never kept.
 pub(super) const MOST_BYTES: usize = 1 << 20;
+
+/// How many times a connection sends a statement of a generated API before it keeps it, and for how many seconds it does then.
+pub(super) const OFTEN: u8 = 3;
+pub(super) const LIVES: u64 = 60;
 
 /// What the names of the statements of this process begin with : two engines behind one pooler never give the same name.
 static TAG: LazyLock<String> = LazyLock::new(|| format!("am_{}_", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -105,12 +119,50 @@ struct Kept {
     used: u64,
     /// The server said it parsed it.
     made: bool,
+    /// When it was given its name, in seconds of the process.
+    since: u64,
+    /// The columns of its rows, once the server said them.
+    columns: Option<Arc<Columns>>,
+}
+
+/// The statements sent alone lately which are not kept, each by the print of its text, with how many times it was sent. Each has
+/// four places to be at. A new one takes the place of the one there which was sent least (of the first of them : the others
+/// come further, however many statements are sent in turn).
+#[derive(Debug, Default)]
+struct Lately([[(u64, u8); 4]; 8]);
+
+impl Lately {
+    #[expect(clippy::cast_possible_truncation, reason = "one of eight")]
+    fn places(&mut self, print: u64) -> &mut [(u64, u8); 4] {
+        &mut self.0[print as usize % 8]
+    }
+
+    /// It is sent once more. Gives how many times it was.
+    fn sent(&mut self, print: u64) -> u8 {
+        let places = self.places(print);
+        if let Some((_, times)) = places.iter_mut().find(|place| place.0 == print) {
+            *times = times.saturating_add(1);
+            return *times;
+        }
+        if let Some(least) = places.iter_mut().min_by_key(|place| place.1) {
+            *least = (print, 1);
+        }
+        1
+    }
+
+    fn forgets(&mut self, print: u64) {
+        for place in self.places(print).iter_mut().filter(|place| place.0 == print) {
+            *place = (0, 0);
+        }
+    }
 }
 
 /// The statements one connection keeps prepared, by their SQL.
 #[derive(Debug)]
 pub(super) struct Statements {
-    kept: HashMap<String, Kept>,
+    kept: crate::FastMap<String, Kept>,
+    /// The ones sent alone which are not kept yet.
+    lately: Lately,
     /// The most it keeps.
     most: usize,
     /// The most SQL it keeps, in bytes.
@@ -134,7 +186,8 @@ impl Default for Statements {
 impl Statements {
     /// No statement yet, at most `most` kept, of `most_bytes` of SQL in all.
     pub(super) fn keeping(most: usize, most_bytes: usize) -> Self {
-        Self { kept: HashMap::new(), most, most_bytes, bytes: 0, clock: 0, generation: 0, closing: Vec::new() }
+        let (kept, lately) = (crate::FastMap::default(), Lately::default());
+        Self { kept, lately, most, most_bytes, bytes: 0, clock: 0, generation: 0, closing: Vec::new() }
     }
 
     /// Starts an exchange on a pool whose statements are at `generation` : what was kept is forgotten when the pool forgot
@@ -172,8 +225,49 @@ impl Statements {
         }
         let name = new_name();
         self.bytes += sql.len();
-        self.kept.insert(sql.to_owned(), Kept { name: name.clone(), used: self.clock, made: false });
+        let since = super::seconds_of_the_process();
+        let kept = Kept { name: name.clone(), used: self.clock, made: false, since, columns: None };
+        self.kept.insert(sql.to_owned(), kept);
         Way::Prepare(name)
+    }
+
+    /// How a statement is sent alone whose rows are found the same way whatever its values are : as [`Self::way`] says, once it
+    /// was sent often, and parsed again after a while ([`LIVES`]). `generation` : see [`Self::begin`].
+    pub(super) fn way_alone(&mut self, sql: &str, generation: u64) -> Way {
+        let start = self.begin(generation);
+        match self.kept.get(sql) {
+            Some(kept) if super::seconds_of_the_process().saturating_sub(kept.since) < LIVES => {}
+            Some(_) => self.close(sql),
+            None => {
+                let print = self.kept.hasher().hash_one(sql);
+                if self.lately.sent(print) < OFTEN {
+                    return Way::Unnamed;
+                }
+                self.lately.forgets(print);
+            }
+        }
+        self.way(sql, start)
+    }
+
+    /// The columns of the rows of a statement which is kept, when the server said them.
+    pub(super) fn columns(&self, sql: &str) -> Option<Arc<Columns>> {
+        self.kept.get(sql).and_then(|kept| kept.columns.clone())
+    }
+
+    /// The server said the columns of the rows of a statement which is kept.
+    pub(super) fn has_columns(&mut self, sql: &str, columns: &Arc<Columns>) {
+        if let Some(kept) = self.kept.get_mut(sql) {
+            kept.columns = Some(Arc::clone(columns));
+        }
+    }
+
+    /// Forgets a statement, as if it was never sent. The server is told with the next one which is kept.
+    pub(super) fn close(&mut self, sql: &str) {
+        if let Some(kept) = self.remove(sql)
+            && kept.made
+        {
+            self.closing.push(kept.name);
+        }
     }
 
     /// Forgets the statement kept for `sql`.
@@ -272,6 +366,66 @@ mod tests {
 
     fn names(ways: &[Way]) -> Vec<String> {
         ways.iter().map(|way| way.name().to_owned()).collect()
+    }
+
+    /// A statement sent alone, which the server parses : how it is sent.
+    fn alone(statements: &mut Statements, sql: &str) -> Way {
+        let way = statements.way_alone(sql, 0);
+        statements.settle(std::iter::once(sql), std::slice::from_ref(&way), 1);
+        way
+    }
+
+    #[test]
+    fn a_statement_sent_alone_is_kept_once_it_is_sent_often() {
+        let mut statements = Statements::default();
+        for _ in 1..OFTEN {
+            assert_eq!(alone(&mut statements, "a"), Way::Unnamed);
+        }
+        let Way::Prepare(name) = alone(&mut statements, "a") else { panic!("it is kept now") };
+        assert_eq!(alone(&mut statements, "a"), Way::Bind(name.clone()));
+        assert!(statements.columns("a").is_none(), "the server did not say them");
+        statements.has_columns("a", &Arc::default());
+        assert!(statements.columns("a").is_some() && statements.columns("b").is_none());
+        // The minute is over : the server parses it again, and closes the old one before.
+        super::super::tests_let_pass(LIVES - 1);
+        assert_eq!(alone(&mut statements, "a"), Way::Bind(name.clone()));
+        super::super::tests_let_pass(1);
+        assert!(matches!(alone(&mut statements, "a"), Way::Prepare(new) if new != name));
+        assert_eq!(statements.take_closing(), [name]);
+        assert!(statements.columns("a").is_none(), "they are asked for again");
+        // The server refused it : it counts as one which was never sent.
+        statements.close("a");
+        assert_eq!((statements.len(), statements.take_closing().len()), (0, 1));
+        for _ in 1..OFTEN {
+            assert_eq!(alone(&mut statements, "a"), Way::Unnamed);
+        }
+        assert!(matches!(alone(&mut statements, "a"), Way::Prepare(_)));
+        // One which can not be parsed is not kept, and one which is too long never is.
+        for _ in 1..OFTEN {
+            alone(&mut statements, "wrong");
+        }
+        let way = statements.way_alone("wrong", 0);
+        statements.settle(std::iter::once("wrong"), &[way], 0);
+        assert_eq!((statements.len(), statements.take_closing().len()), (1, 0));
+        let long = "x".repeat(MOST_BYTES / 16 + 1);
+        for _ in 0..=OFTEN {
+            assert_eq!(alone(&mut statements, &long), Way::Unnamed);
+        }
+    }
+
+    /// However many are sent in turn, none holds up the others for ever.
+    #[test]
+    fn every_statement_sent_often_is_kept_in_the_end() {
+        for many in [2, 5, 40, 100] {
+            let mut statements = Statements::default();
+            let all: Vec<String> = (0..many).map(|n| format!("SELECT {n}")).collect();
+            for _ in 0..100 {
+                for sql in &all {
+                    alone(&mut statements, sql);
+                }
+            }
+            assert_eq!(statements.len(), many);
+        }
     }
 
     #[test]

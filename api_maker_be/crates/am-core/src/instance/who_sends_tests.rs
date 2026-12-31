@@ -344,7 +344,7 @@ async fn on_a_server_code_in_the_server_reads_by_what_a_sandbox_set() {
             let code = format!(
                 "\"use strict\";\nasync function main(g) {{ const rows = await g.sys.db.gen.getAllGen({{ instance: 'sql', database: '{database}', collection: 'public.{view}' }}); {then} }}\nmodule.exports = main;\n"
             );
-            assert!(crate::lean::known(&code).is_lean(), "{code}");
+            assert!(crate::lean::known(&code.as_str().into()).is_lean(), "{code}");
             code
         };
         let statement = || bson!({ "instance": "sql", "database": &database, "query": "SELECT 1 AS one" });

@@ -577,11 +577,36 @@ struct Runners {
     ended: VecDeque<Ended>,
     /// How many ended because of memory.
     full: u64,
-    /// How many processes the kernel ended for want of memory, as far as the runners were told apart from them.
+    /// How many processes the kernel ended for want of memory, as far as they were seen.
     killed: u64,
+    /// How many of these were no runner which ended so far, and when the last of them was seen ([`KILLED_TOGETHER`]).
+    unclaimed: (u64, Option<Instant>),
     /// The most memory the container held at a time, as far as it was looked at.
     peak: u64,
     growth: Growth,
+}
+
+impl Runners {
+    /// Whether a runner which ended was ended by the kernel for want of memory. `killed` : a signal ended it which no process
+    /// can refuse. `by_kernel` : how many processes of the sandbox the kernel ended so far.
+    ///
+    /// The kernel can end two runners within a millisecond, when what the first one held is not given back yet, and another
+    /// one can end by itself meanwhile : each one which was killed takes one of those processes. One no runner takes was a
+    /// program their code started : a runner which is killed later is not taken for it.
+    fn is_by_kernel(&mut self, killed: bool, by_kernel: u64, now: Instant) -> bool {
+        let (count, seen) = &mut self.unclaimed;
+        if seen.is_some_and(|seen| now.duration_since(seen) >= KILLED_TOGETHER) {
+            *count = 0;
+        }
+        if by_kernel > self.killed {
+            *count += by_kernel - self.killed;
+            *seen = Some(now);
+            self.killed = by_kernel;
+        }
+        let is_one = killed && *count > 0;
+        *count -= u64::from(is_one);
+        is_one
+    }
 }
 
 /// Whether what a sandbox holds grows : one which rests is not looked at closely, however near its limit it is.
@@ -633,6 +658,9 @@ struct Ended {
 const MOST_ENDED: usize = 64;
 /// How long the last words of a runner which ended are waited for : a program it started may still hold its error output.
 const LAST_WORDS: Duration = Duration::from_millis(300);
+/// How long after the kernel ended a process a runner which ends can be the one : the ends of two which it ended at once are
+/// seen one after the other, each once its last words were read ([`LAST_WORDS`]).
+const KILLED_TOGETHER: Duration = Duration::from_secs(2);
 /// How long what a runtime says of its memory goes on, at most : the first line says why it gives up, the ones after it are
 /// where it was. What was said longer before the end has nothing to do with it.
 const SAID_TOGETHER: Duration = Duration::from_secs(30);
@@ -718,14 +746,13 @@ impl State {
         let said = running.said.lock().unwrap_or_else(PoisonError::into_inner).take();
         let said = said.filter(|(when, _)| when.elapsed() < SAID_TOGETHER).map(|(_, line)| line).unwrap_or_default();
         let by_agent = *running.full.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_by_kernel = runners.is_by_kernel(killed && by_agent.is_none(), by_kernel, Instant::now());
         let why = match by_agent {
             Some(why) => why,
-            None if killed && by_kernel > runners.killed => FULL_SANDBOX,
+            None if is_by_kernel => FULL_SANDBOX,
             None if !status.success() && !said.is_empty() => FULL_HEAP,
             None => "",
         };
-        // (A program its code started may have been the one the kernel ended : the next runner is not taken for it.)
-        runners.killed = runners.killed.max(by_kernel);
         runners.full += u64::from(!why.is_empty());
         runners.there.retain(|other| !Arc::ptr_eq(other, running));
         if runners.ended.len() == MOST_ENDED {
@@ -2438,6 +2465,26 @@ mod tests {
         // What was given back and is taken again is growth too.
         assert!(!growth.is_on(100 * MB, at(20_000)));
         assert!(growth.is_on(150 * MB, at(20_100)));
+    }
+
+    /// The kernel ends two runners at once now and then : what the first one held is not given back yet when another process of
+    /// the sandbox needs memory.
+    #[test]
+    fn every_runner_the_kernel_ended_is_told_so() {
+        let (start, mut runners) = (Instant::now(), Runners::default());
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        assert!(!runners.is_by_kernel(true, 0, at(0)), "killed by somebody else");
+        // Two at once : both are told, and a third one which is killed is not.
+        assert!(runners.is_by_kernel(true, 2, at(10)) && runners.is_by_kernel(true, 2, at(15)));
+        assert!(!runners.is_by_kernel(true, 2, at(20)));
+        // The one which ended by itself saw it first.
+        assert!(!runners.is_by_kernel(false, 3, at(30)) && runners.is_by_kernel(true, 3, at(330)));
+        // Another one while the last is told.
+        assert!(runners.is_by_kernel(true, 4, at(400)) && runners.is_by_kernel(true, 5, at(410)));
+        // A program the code of a run started was the one : a runner which is killed later is not taken for it.
+        assert!(!runners.is_by_kernel(false, 6, at(500)) && !runners.is_by_kernel(true, 6, at(2500)));
+        assert!(runners.is_by_kernel(true, 7, at(2510)));
+        assert!(!runners.is_by_kernel(true, 7, at(2520)));
     }
 
     #[test]

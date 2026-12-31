@@ -231,7 +231,7 @@ async fn listen(
     let run = CodeToRun {
         code: Code {
             api_category: CATEGORY.to_owned(),
-            code: text.to_owned(),
+            code: text.into(),
             hash: Some(stored_hash.map_or_else(|| hash_code(&format!("{admin}{text}")), str::to_owned)),
             // The lines of an error of a listener are the ones of what was compiled (the Node.js backend hands
             // no source map on for it).

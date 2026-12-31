@@ -644,7 +644,7 @@ async fn a_write_of_an_endpoint_goes_to_redis_only_for_what_can_be_old() {
     };
     // (Which tables somebody asks for is read again now and then, beside a write.)
     let trips_of = async |what: &str| {
-        let (mut trips, ()) = gate.trips_of(ask(what)).await;
+        let (mut trips, ()) = Box::pin(gate.trips_of(ask(what))).await;
         trips.retain(|commands| commands.iter().any(|command| command != "HGET"));
         trips
     };

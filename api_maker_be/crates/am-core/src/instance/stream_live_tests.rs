@@ -587,7 +587,11 @@ async fn run_natively(
     let job = am_sandbox::Job {
         admin: live.user_id.to_hex(),
         admin_path: live.api_path.clone(),
-        codes: vec![am_sandbox::Code { api_category: "CUSTOM_API".to_owned(), code, ..am_sandbox::Code::default() }],
+        codes: vec![am_sandbox::Code {
+            api_category: "CUSTOM_API".to_owned(),
+            code: code.into(),
+            ..am_sandbox::Code::default()
+        }],
         req: doc! { "headers": {}, "params": {}, "query": {}, "body": {} },
         res: doc! { "errors": [] },
         ..am_sandbox::Job::default()

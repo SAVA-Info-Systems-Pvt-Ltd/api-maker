@@ -445,6 +445,33 @@ async fn on_a_server_which_looks_for_long_a_text_can_leave_anything() {
     database.clear().await;
 }
 
+/// Before the server said for the first time which functions leave something, statements of API Maker run, however many : one of
+/// them asks it, and the others leave it at that.
+#[tokio::test]
+async fn on_a_server_one_of_many_statements_asks_for_the_functions() {
+    let Some(database) = Database::open("fn_many").await else { return };
+    made(&database).await;
+    let is_slow: &'static [[&'static str; 2]] =
+        &[["SET LOCAL statement_timeout = 1000; ", "SELECT pg_sleep(0.9)              ; "]];
+    let (through, trips) = counted(&database.server, Some((is_slow, Arc::new(AtomicBool::new(true))))).await;
+    let pool = Database::pool_of(&through, 4);
+    let counts = database.text("SELECT count(*)::text FROM {}.here");
+    let known = || pool.functions.called_by(&database.text("SELECT {}.sql_of('7')")).0.is_some();
+    for _ in 0..50 {
+        made_for(&pool, None, &counts).await;
+    }
+    assert!(!known(), "the server still looks for them");
+    until(known).await;
+    // (Who asked is done with it once it noted the answer.)
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = trips.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(trips.load(Ordering::SeqCst), before, "nobody asks for them once more");
+    made_for(&pool, None, &counts).await;
+    assert_eq!(trips.load(Ordering::SeqCst) - before, 1, "nor beside the next statement");
+    database.clear().await;
+}
+
 /// In a transaction nobody waits for another connection of the pool : there can be none.
 #[tokio::test]
 async fn on_a_server_functions_are_followed_in_a_transaction() {

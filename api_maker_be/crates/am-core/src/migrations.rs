@@ -91,9 +91,9 @@ fn migration_run(app: &App, script: &Document) -> (crate::code::CodeToRun, u64) 
     let run = crate::code::CodeToRun {
         code: am_sandbox::Code {
             api_category: "MIGRATION_SCRIPT".to_owned(),
-            code: script.get_str("dbMigrationScriptCodeJS").unwrap_or_default().to_owned(),
+            code: script.get_str("dbMigrationScriptCodeJS").unwrap_or_default().into(),
             hash: None,
-            source_map: script.get_str("dbMigrationScriptCodeMap").ok().map(str::to_owned),
+            source_map: script.get_str("dbMigrationScriptCodeMap").ok().map(Into::into),
             kind: None,
             name: None,
             source_file: None,

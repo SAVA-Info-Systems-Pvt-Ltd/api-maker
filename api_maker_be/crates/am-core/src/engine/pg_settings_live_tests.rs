@@ -82,7 +82,7 @@ pub(super) fn said(ran: Outcome<Rows>) -> String {
 }
 
 fn of(sender: Option<Sender>) -> Theirs<'static> {
-    Theirs { inside: Inside { sender, made_of: None }, sender, written: None }
+    Theirs { inside: Inside { sender, made_of: None }, sender, ..Theirs::default() }
 }
 
 /// Runs a statement `sender` wrote.
@@ -422,8 +422,8 @@ async fn on_a_server_the_statements_of_api_maker_run_with_none_of_the_settings()
 
 /// The first value of the rows of a statement made for `sender` which come as they arrive.
 pub(super) async fn streamed(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) -> String {
-    let made = stream(Arc::clone(pool), sql.to_owned(), Vec::new(), None, of(sender), local_to_utc).await;
-    let mut bunches = made.expect("a connection");
+    let made = stream(Arc::clone(pool), sql.to_owned(), Vec::new(), None, of(sender), (local_to_utc, None)).await;
+    let Arriving::Values(mut bunches) = made.expect("a connection") else { panic!("nobody asked for them written") };
     let rows = bunches.next().await.expect("rows");
     // (Its connection is back once the last bunch was read.)
     while !bunches.next().await.expect("the end").is_empty() {}

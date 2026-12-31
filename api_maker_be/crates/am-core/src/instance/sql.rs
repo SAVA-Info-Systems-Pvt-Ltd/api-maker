@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use am_sql::Built;
-use am_value::js::value::is_empty;
+use am_value::js::value::{is_empty, is_truthy};
+use am_value::json::raw::Form;
 use bson::{Bson, Document, doc};
 
 use super::flat::both;
@@ -23,7 +24,7 @@ pub use crate::engine::sql::{FoundBy, Insert, Inserted};
 use crate::engine::sql::{Made, OPTIONS, SqlDriver, Write, built, lists_and_objects_as_json, table};
 use crate::error::{Outcome, Thrown};
 use crate::request::AmData;
-use crate::rows::Bunches;
+use crate::rows::Arriving;
 
 /// The engine of the request, held on its own : the request can be changed while its driver is used.
 fn engine_of(am: &AmData) -> Arc<dyn Engine> {
@@ -62,10 +63,44 @@ pub async fn find_rows(
     select: Option<Document>,
     from_body: bool,
 ) -> Outcome<Vec<Bson>> {
+    find_rows_as(app, am, query, select, from_body, false).await
+}
+
+/// [`find_rows`]. `has_one_plan` : its rows are found the same way whatever its values are ([`Built::has_one_plan`]), as the
+/// ones of a page are.
+async fn find_rows_as(
+    app: &App,
+    am: &AmData,
+    query: &mut Document,
+    select: Option<Document>,
+    from_body: bool,
+    has_one_plan: bool,
+) -> Outcome<Vec<Bson>> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let mut object = find_object(driver, am, query, select, from_body)?;
-    run(driver, app, am, &mut object).await
+    let has_one_plan = has_one_plan || is_a_page(&object);
+    run(driver, app, am, &mut object, has_one_plan).await
+}
+
+/// Whether a query object asks for a page of a table as it is : no condition, no order, no groups. A database finds its rows the
+/// same way, however many are left out and asked for ([`Built::has_one_plan`]).
+fn is_a_page(object: &Document) -> bool {
+    ["$where", "$orderBy", "$groupBy"].iter().all(|part| object.get(*part).is_none_or(is_empty))
+}
+
+/// Whether a condition asks for the row with one value of the primary key of the schema, and for nothing beside it : there is one
+/// way to that row, whichever it is. (A value of a key of several columns can have any number of rows.)
+fn is_of_the_key(schema: Option<&Document>, key: &str, filter: &Document) -> bool {
+    let is_a_value = |value: &Bson| !matches!(value, Bson::Document(_) | Bson::Array(_) | Bson::Null | Bson::Undefined);
+    let is_one = |schema: &Document| {
+        let is_marked = |column: &Bson| column.as_document()?.get("isPrimaryKey").map(is_truthy);
+        let are_others =
+            |columns: &Document| columns.iter().any(|(name, it)| name != key && is_marked(it) == Some(true));
+        schema::primary_key(schema).is_some_and(|primary| primary == key)
+            && !schema.get_document("properties").is_ok_and(are_others)
+    };
+    filter.len() == 1 && filter.get(key).is_some_and(is_a_value) && schema.is_some_and(is_one)
 }
 
 /// [`find_rows`], written as a JSON list ([`SqlDriver::rendered_rows`]).
@@ -79,13 +114,14 @@ pub async fn rendered_rows(
     query: &mut Document,
     select: Option<Document>,
     from_body: bool,
-    form: am_value::json::raw::Form,
+    form: Form,
 ) -> Outcome<crate::response::Rendered> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let mut object = find_object(driver, am, query, select, from_body)?;
     fit(driver, app, am, &mut object).await?;
-    let statement = select_statement(driver, &object)?;
+    let mut statement = select_statement(driver, &object)?;
+    statement.has_one_plan = is_a_page(&object);
     let texts = json_texts(driver, app, am).await?;
     if texts.is_empty() {
         return driver.rendered_rows(app, am, &statement, form).await;
@@ -142,7 +178,8 @@ async fn fit(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &mut Docume
 }
 
 /// The rows a query asks for, handed over as they arrive (`getAllStream` and `queryStream` of the SQL kinds) :
-/// the statement of [`find_rows`], read a bunch at a time.
+/// the statement of [`find_rows`], read a bunch at a time. `form` : the form of JSON they go on in as they are, when nothing
+/// changes them ([`SqlDriver::stream_as`]).
 ///
 /// # Errors
 ///
@@ -154,15 +191,20 @@ pub async fn stream_rows(
     query: &mut Document,
     select: Option<Document>,
     from_body: bool,
-) -> Outcome<Bunches> {
+    form: Option<Form>,
+) -> Outcome<Arriving> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let mut object = find_object(driver, am, query, select, from_body)?;
     fit(driver, app, am, &mut object).await?;
-    let statement = select_statement(driver, &object)?;
+    let mut statement = select_statement(driver, &object)?;
+    statement.has_one_plan = is_a_page(&object);
     let texts = json_texts(driver, app, am).await?;
+    if texts.is_empty() {
+        return driver.stream_as(app, am, statement, form).await;
+    }
     let rows = driver.stream(app, am, statement).await?;
-    Ok(if texts.is_empty() { rows } else { rows.each(Box::new(move |rows| read_json(rows, &texts))) })
+    Ok(Arriving::Values(rows.each(Box::new(move |rows| read_json(rows, &texts)))))
 }
 
 /// The query object of the builder for the rows a query asks for (`generateSelectQuery`,
@@ -214,12 +256,13 @@ pub async fn find_one(
     let driver = driver_of(&engine)?;
     let key = key_of_by_id_api(am, primary_key)?;
     let filter = filter_by_id(&key, the_id(id), query.get("find"));
+    let has_one_plan = is_of_the_key(am.schema.as_deref(), &key, &filter);
     let mut object = Document::new();
     object.insert("$columns", select.map_or(Bson::Undefined, Bson::Document));
     object.insert("$from", table(driver, am)?);
     object.insert("$where", filter);
     driver.page(am, query, &mut object);
-    let mut rows = run(driver, app, am, &mut object).await?;
+    let mut rows = run(driver, app, am, &mut object, has_one_plan).await?;
     Ok(if rows.is_empty() { Bson::Null } else { rows.swap_remove(0) })
 }
 
@@ -359,9 +402,12 @@ pub async fn rows_found_by(
     select: Option<Document>,
 ) -> Outcome<Vec<Bson>> {
     // Nothing says which rows they are.
-    let Some(find) = any_of(&found.iter().flatten().collect::<Vec<_>>()) else { return Ok(Vec::new()) };
+    let found: Vec<&Document> = found.iter().flatten().collect();
+    let Some(find) = any_of(&found) else { return Ok(Vec::new()) };
+    // (One row, by every column of its key : there is one way to it.)
+    let has_one_plan = found.len() == 1 && within.is_none();
     let mut query = doc! { "find": both(find, within) };
-    find_rows(app, am, &mut query, select, false).await
+    find_rows_as(app, am, &mut query, select, false, has_one_plan).await
 }
 
 /// The rows of a save which came with the key of a row which is there, by their keys ([`text_of_key`]) : looked for only in a table
@@ -580,7 +626,7 @@ pub async fn count_rows(app: &App, am: &AmData, find: &Bson) -> Outcome<Bson> {
     let mut object = doc! { "count": { "$count": "*" } };
     object.insert("$where", find.clone());
     object.insert("$from", table(driver, am)?);
-    let rows = run(driver, app, am, &mut object).await?;
+    let rows = run(driver, app, am, &mut object, false).await?;
     let count = rows.first().and_then(Bson::as_document).and_then(|row| row.get("count").or_else(|| row.get("COUNT")));
     Ok(count.cloned().unwrap_or(Bson::Undefined))
 }
@@ -623,7 +669,7 @@ pub async fn distinct_rows(
     }
     object.insert("$orderBy", ordered);
     object.insert("$from", table(driver, am)?);
-    run(driver, app, am, &mut object).await
+    run(driver, app, am, &mut object, false).await
 }
 
 /// The statement of a query object which reads rows. A form of query the builder does not build yet is
@@ -636,10 +682,18 @@ fn select_statement(driver: &dyn SqlDriver, object: &Document) -> Outcome<Built>
     built(result)
 }
 
-/// Builds the statement of a query object and runs it on the database of the request.
-async fn run(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &mut Document) -> Outcome<Vec<Bson>> {
+/// Builds the statement of a query object and runs it on the database of the request. `has_one_plan` : see
+/// [`Built::has_one_plan`].
+async fn run(
+    driver: &dyn SqlDriver,
+    app: &App,
+    am: &AmData,
+    object: &mut Document,
+    has_one_plan: bool,
+) -> Outcome<Vec<Bson>> {
     fit(driver, app, am, object).await?;
-    let statement = select_statement(driver, object)?;
+    let mut statement = select_statement(driver, object)?;
+    statement.has_one_plan = has_one_plan;
     let texts = json_texts(driver, app, am).await?;
     let mut rows = driver.rows(app, am, &statement).await?;
     if !texts.is_empty() {
@@ -653,6 +707,38 @@ mod tests {
     use bson::bson;
 
     use super::*;
+
+    /// Which statements a database may keep with their plan : the ones whose rows are found the same way whatever is asked.
+    #[test]
+    fn a_page_and_the_row_of_a_key_have_one_plan() {
+        for (object, is_so) in [
+            (doc! { "$from": "t", "$limit": 10, "$where": Bson::Undefined, "$orderBy": Bson::Undefined }, true),
+            (doc! { "$from": "t", "$where": {}, "$orderBy": {}, "$groupBy": [] }, true),
+            (doc! { "$from": "t", "$where": { "a": 1 } }, false),
+            (doc! { "$from": "t", "$orderBy": { "a": 1 } }, false),
+            (doc! { "$from": "t", "$groupBy": ["a"] }, false),
+        ] {
+            assert_eq!(is_a_page(&object), is_so, "{object}");
+        }
+        let one_key = doc! { "properties": { "id": { "isPrimaryKey": true }, "name": {} } };
+        let two_keys = doc! { "properties": { "id": { "isPrimaryKey": true }, "team": { "isPrimaryKey": true } } };
+        let calculated = doc! { "calculated": { "primaryKey": "id" }, "properties": { "id": {}, "name": {} } };
+        for (key, filter, is_so) in [
+            ("id", doc! { "id": 7 }, true),
+            ("id", doc! { "id": "7" }, true),
+            ("id", doc! { "id": { "$in": [] } }, false),
+            ("id", doc! { "id": { "$gt": 7 } }, false),
+            ("id", doc! { "id": [7] }, false),
+            ("id", doc! { "id": 7, "owner": 1 }, false),
+            ("id", doc! { "$and": [{ "id": 7 }, { "owner": 1 }] }, false),
+            ("name", doc! { "name": "a" }, false),
+        ] {
+            assert_eq!(is_of_the_key(Some(&one_key), key, &filter), is_so, "{key}, {filter}");
+        }
+        assert!(is_of_the_key(Some(&calculated), "id", &doc! { "id": 7 }));
+        assert!(!is_of_the_key(Some(&two_keys), "id", &doc! { "id": 7 }), "one of the columns of the key");
+        assert!(!is_of_the_key(None, "id", &doc! { "id": 7 }), "nobody says that it is a key");
+    }
 
     /// The rows a request wrote are asked for by every column of their keys, in as few conditions as say it.
     #[test]

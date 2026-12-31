@@ -542,8 +542,8 @@ mod tests {
                 admin_path: "test".to_owned(),
                 codes: vec![Code {
                     api_category: "CUSTOM_API_JSON".to_owned(),
-                    code: made.code.clone(),
-                    source_map: Some(made.map.clone()).filter(|map| !map.is_empty()),
+                    code: made.code.as_str().into(),
+                    source_map: Some(made.map.as_str()).filter(|map| !map.is_empty()).map(Into::into),
                     ..Code::default()
                 }],
                 req: doc! { "body": {}, "params": {}, "query": {} },

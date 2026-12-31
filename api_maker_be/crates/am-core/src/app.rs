@@ -471,6 +471,7 @@ impl App {
                         // What the pages of the admin panel read goes when nothing asked for it for a while, and a
                         // minute with almost no work gives back what the process holds and does not use.
                         crate::kept::forget_unused();
+                        crate::stored_code::forget_gone();
                         minutes.look();
                     }
                 }
@@ -740,6 +741,8 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
     // The sandboxes are reached through a Unix socket each, where this server and their containers see the same
     // folder : nothing of the network is in the way of the frames then.
     let host = match sockets {
+        // Whoever named the folder knows that the containers see it : no port of a sandbox is published then.
+        Some(sockets) if named_folder_of_sockets(settings).is_some() => host.with_sockets(sockets).without_ports(),
         Some(sockets) => host.with_sockets(sockets),
         None => host,
     };
@@ -850,6 +853,11 @@ fn no_sockets(settings: &Settings) -> bool {
         || said(settings, "AM_SANDBOX_DIRECT").as_deref() == Some("0")
 }
 
+/// The folder of the sockets of the sandboxes which whoever starts the server named (`AM_SANDBOX_UNIX`).
+fn named_folder_of_sockets(settings: &Settings) -> Option<std::path::PathBuf> {
+    said(settings, "AM_SANDBOX_UNIX").map(std::path::PathBuf::from).filter(|folder| folder.is_absolute())
+}
+
 /// The folder of this machine the sandboxes get their Unix sockets in, when a folder this server makes is the same
 /// folder for the containers of its engine : the server is a process of the machine of the engine. So on Linux, with
 /// the engine asked at a socket of this machine, and the server not in a container of its own (a folder of a
@@ -858,7 +866,8 @@ fn no_sockets(settings: &Settings) -> bool {
 ///
 /// `AM_SANDBOX_UNIX` has the last word : `0` says no (and so does `AM_SANDBOX_DIRECT=0` : every sandbox on its
 /// published port) ; the path of a folder says yes, there : for a server in a container which has that folder of the
-/// machine at the same path (the engine is handed the path as it is).
+/// machine at the same path (the engine is handed the path as it is), and for one whose engine publishes no ports (a Docker
+/// without root). A sandbox has no port of this machine then : its socket is the way.
 fn folder_of_sockets(
     settings: &Settings,
     docker: &am_sandbox::docker::Docker,
@@ -867,9 +876,7 @@ fn folder_of_sockets(
     if no_sockets(settings) {
         return None;
     }
-    if let Some(folder) =
-        said(settings, "AM_SANDBOX_UNIX").map(std::path::PathBuf::from).filter(|folder| folder.is_absolute())
-    {
+    if let Some(folder) = named_folder_of_sockets(settings) {
         return Some(folder);
     }
     #[cfg(unix)]

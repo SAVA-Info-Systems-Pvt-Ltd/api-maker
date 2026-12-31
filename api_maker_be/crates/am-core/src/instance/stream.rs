@@ -28,7 +28,7 @@ use crate::consts::{AccessType, header, status};
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::request::{AmData, ApiRequest};
 use crate::response::{self, Answer, Envelope, Failed, Slot};
-use crate::rows::{BUNCH, Bunches, Counted as _, Written};
+use crate::rows::{Arriving, BUNCH, Bunches, Counted as _, Written};
 use crate::validation;
 
 /// What is written of an answer goes out in pieces of about this many bytes (`writePieceChars`) : a piece per
@@ -200,11 +200,14 @@ async fn open(
         return nothing(app, request, am, total).map(Opened::Nothing);
     }
     let select = sql_selection(app, am, &mut query, from_body).await.map_err(counted)?;
-    let rows = sql::stream_rows(app, am, &mut query, select, from_body).await.map_err(counted)?;
-    // Code which takes its rows written gets each bunch written while it looks at the one before.
-    let rows = match written_for_code(request, am, &query) {
-        Some(form) => Read::Written(crate::rows::written(rows, form), form),
-        None => Read::Values(rows),
+    let for_code = written_for_code(request, am, &query);
+    let form = if goes_as_read(request, am, &query) { Some(Form::Json) } else { for_code };
+    let rows = match (sql::stream_rows(app, am, &mut query, select, from_body, form).await.map_err(counted)?, for_code)
+    {
+        (Arriving::Written(rows, form), _) => Read::Written(rows, form),
+        // Code which takes its rows written gets each bunch written while it looks at the one before.
+        (Arriving::Values(rows), Some(form)) => Read::Written(crate::rows::written(rows, form), form),
+        (Arriving::Values(rows), None) => Read::Values(rows),
     };
     Ok(Opened::Rows(Box::new(Flow { rows, query, total, remembered: deep::Remembered::default() })))
 }

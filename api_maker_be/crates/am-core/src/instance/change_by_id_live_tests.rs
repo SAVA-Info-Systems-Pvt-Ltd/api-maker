@@ -546,7 +546,7 @@ async fn rows_of_a_hook(site: &mut Site, has_triggers: bool) {
 async fn on(name: &str, kind: &'static str, variable: &str) {
     let Some(mut site) = Box::pin(Site::open(name, kind, variable)).await else { return };
     made(&site).await;
-    assert!(crate::lean::known(NARROWS).is_lean(), "the hook runs in the server itself");
+    assert!(crate::lean::known(&NARROWS.into()).is_lean(), "the hook runs in the server itself");
     Box::pin(rows_of_another(&mut site)).await;
     Box::pin(own_rows(&mut site)).await;
     Box::pin(rows_by_the_id_of_their_owner(&mut site)).await;

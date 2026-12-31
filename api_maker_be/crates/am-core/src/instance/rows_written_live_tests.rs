@@ -557,7 +557,7 @@ async fn documents(site: &mut Site) {
 
 async fn on(name: &str, kind: &'static str, variable: &str) {
     let Some(mut site) = Box::pin(Site::open(name, kind, variable)).await else { return };
-    assert!(crate::lean::known(LIMITS).is_lean(), "the hook runs in the server itself");
+    assert!(crate::lean::known(&LIMITS.into()).is_lean(), "the hook runs in the server itself");
     let has_triggers = variable != "AM_TEST_TIDB";
     if site.is_mongo() {
         Box::pin(documents(&mut site)).await;

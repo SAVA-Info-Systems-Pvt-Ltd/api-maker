@@ -63,6 +63,9 @@ async fn a_request_goes_to_redis_no_more_often_than_it_has_to() {
     // Everything there is to know is known : how the collections hang together, which tables somebody asks for. (An answer
     // which shows a table whose own answers are not kept is kept once every server knows that somebody asks for it.)
     app.answers.go_by_what_is_known_for(Duration::from_secs(3));
+    // (A Redis which has just started does not have the scripts of a write yet : each is sent there once more, whole.)
+    ask("an order is written").await;
+    ask("a customer is written").await;
     let begins = Instant::now();
     loop {
         ask("a note is written").await;
@@ -131,7 +134,12 @@ async fn a_request_goes_to_redis_no_more_often_than_it_has_to() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(trips.iter().flatten().all(|command| command == "HGET"), "{trips:?}");
-    assert!((2..=6).contains(&trips.len()) && commands > 50, "{} trips for {commands} commands", trips.len());
+    // (How many commands there are says how busy the machine is. Few of them take a trip.)
+    assert!(
+        (2..=6).contains(&trips.len()) && commands > 4 * trips.len(),
+        "{} trips for {commands} commands",
+        trips.len()
+    );
     // Nobody wrote for a while : the first one asks, before it is done or while it runs, and the next one does not.
     for (what, next) in [
         ("a command which writes the notes", "a note is written"),
