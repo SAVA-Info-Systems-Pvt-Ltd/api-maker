@@ -70,8 +70,8 @@ importers:
         specifier: 16.2.12
         version: 16.2.12
       '@types/bootstrap':
-        specifier: 4.3.1
-        version: 4.3.1
+        specifier: 4.3.3
+        version: 4.3.3
       '@types/jquery':
         specifier: 3.5.29
         version: 3.5.29
@@ -1151,8 +1151,8 @@ packages:
   '@types/bonjour@3.5.13':
     resolution: {integrity: sha512-z9fJ5Im06zvUL548KvYNecEVlA7cVDkGUi6kZusb04mpyEFKCIZJvloCcmpmLaIahDpOQGHaHmG6imtPMmPXGQ==}
 
-  '@types/bootstrap@4.3.1':
-    resolution: {integrity: sha512-n7Zv7Y+C98Yv4oqbyqGn3alCvNRCya2xMYzOdVEnmnFlu04MXQk1ntVrBhXzDkiwhZZYNkNfBZn2yhTnEh/mHQ==}
+  '@types/bootstrap@4.3.3':
+    resolution: {integrity: sha512-zMsk1IiLKhYO6aXgaoPPkDCqKgKYuyrJllfWLwgS6WnFrnq6G2OVZcjNs5oE0sFSuvhZB1TYkCpicklavdFVFA==}
 
   '@types/connect-history-api-fallback@1.5.4':
     resolution: {integrity: sha512-n6Cr2xS1h4uAulPRdlw6Jl6s1oG8KrVilPN2yUITEs+K48EzMJJ3W1xy8K5eWuFvjp3R74AOIGSmp2UfBJ8HFw==}
@@ -2585,6 +2585,7 @@ packages:
   image-size@0.5.5:
     resolution: {integrity: sha512-6TDAlDPZxUFCv+fuOkIoXT/V/f3Qbq8e37p+YOiYrUv3v9cc3/6x78VdfPgFVaB9dZYeLUfKgHRebpkm/oP2VQ==}
     engines: {node: '>=0.10.0'}
+    deprecated: Please migrate to image-size@2.x
     hasBin: true
 
   immutable@4.3.9:
@@ -5821,7 +5822,7 @@ snapshots:
     dependencies:
       '@types/node': 18.15.3
 
-  '@types/bootstrap@4.3.1':
+  '@types/bootstrap@4.3.3':
     dependencies:
       '@types/jquery': 3.5.29
       popper.js: 1.16.1
@@ -8214,7 +8215,8 @@ snapshots:
       node-gyp-build: 4.8.4
     optional: true
 
-  node-addon-api@3.2.1: {}
+  node-addon-api@3.2.1:
+    optional: true
 
   node-exports-info@1.6.2:
     dependencies:
@@ -8225,7 +8227,8 @@ snapshots:
 
   node-forge@1.4.0: {}
 
-  node-gyp-build@4.8.4: {}
+  node-gyp-build@4.8.4:
+    optional: true
 
   node-gyp@9.4.1:
     dependencies:
@@ -8848,7 +8851,8 @@ snapshots:
       immutable: 4.3.9
       source-map-js: 1.2.1
 
-  sax@1.6.1: {}
+  sax@1.6.1:
+    optional: true
 
   saxes@5.0.1:
     dependencies:
@@ -8874,7 +8878,8 @@ snapshots:
       '@types/node-forge': 1.3.14
       node-forge: 1.4.0
 
-  semver@5.7.2: {}
+  semver@5.7.2:
+    optional: true
 
   semver@6.3.1: {}
 
